@@ -25,6 +25,7 @@
 #include "song_hook.hpp"
 #include "overlay.hpp"
 #include "vol_probe.hpp"
+#include "radio_volume_hook.hpp"
 
 #include <vise_game.hpp>
 
@@ -119,6 +120,7 @@ struct Config {
     int  game_radio_volume = 100;                     // game stations, 0..100
     float vol_bar_height = 0.085f;
     float vol_bar_seconds = 2.0f;
+    int  media_slider = 1;                            // which game volume slider is Media (radio)
 };
 
 const char kDefaultIni[] =
@@ -401,6 +403,7 @@ Config load_config(const std::wstring& path)
         else if (k == "GAME_RADIO_VOLUME") c.game_radio_volume = std::clamp(atoi(v.c_str()), 0, 100);
         else if (k == "VOL_BAR_HEIGHT") c.vol_bar_height = (float)atof(v.c_str());
         else if (k == "VOL_BAR_SECONDS") c.vol_bar_seconds = (float)atof(v.c_str());
+        else if (k == "MEDIA_SLIDER") c.media_slider = atoi(v.c_str());
         else if (k == "BAR_COLOR") {
             std::string h = v;
             if (!h.empty() && h[0] == '#') h.erase(0, 1);
@@ -652,14 +655,6 @@ void set_vehicle_radio_volume(const vise::game::NativeInvoker& inv, const vise::
         logf("custom-radio: _SET_ENTITY_RADIO_VOLUME(%.1f) -> %s", v, r.has_value() ? (*r ? "true" : "false") : "call failed");
         g_logged_mute_result = true;
     }
-}
-
-void write_media_level(float v)
-{
-    uint8_t* base = fm::find_game_base();
-    if (!base) return;
-    __try { *reinterpret_cast<float*>(base + 0x759487C) = v; }
-    __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
 void announce()
@@ -970,24 +965,20 @@ void VISE_CALL on_tick(void*, double dt)
     // Keep the car's own radio silent while Custom plays (hotkey mode).
     const bool want_mute = !g_cfg.radio_off_mode && g_cfg.mute_game_radio && selected && in_vehicle;
     if (g_muted_veh.valid() && (!want_mute || !same(g_muted_veh, veh))) {
-        set_vehicle_radio_volume(inv, g_muted_veh, g_game_vol / 100.0f);
+        set_vehicle_radio_volume(inv, g_muted_veh, 1.0f);
         g_muted_veh = {};
-        g_game_vol_applied = -1;
     }
-    // Experiment: the game's Media volume level (a smoothed value the TV code reads at
-    // game+0x759487C). Hold it at the wheel volume to see whether the radio follows it.
-    if (g_game_vol >= 0 && g_game_vol != 100 && in_vehicle && !want_mute) {
-        write_media_level(g_game_vol / 100.0f);
+    // Game stations: their own volume on top of the Media slider (see radio_volume_hook.cpp).
+    if (g_game_vol >= 0 && g_game_vol != g_game_vol_applied) {
+        fm::radio_volume_set(g_game_vol / 100.0f);
+        g_game_vol_applied = g_game_vol;
     }
-    // Game stations: keep the car radio at the player's volume (re-applied each second).
-    if (!want_mute && in_vehicle && g_game_vol >= 0) {
-        g_game_vol_timer -= dt;
-        const bool changed = g_game_vol != g_game_vol_applied || !same(g_game_vol_veh, veh);
-        if (changed || (g_game_vol != 100 && g_game_vol_timer <= 0.0)) {
-            set_vehicle_radio_volume(inv, veh, g_game_vol / 100.0f);
-            g_game_vol_applied = g_game_vol;
-            g_game_vol_veh = veh;
-            g_game_vol_timer = 1.0;
+    {
+        int sl[6];
+        static int last[6] = {-1, -1, -1, -1, -1, -1};
+        if (fm::radio_volume_sliders(sl) && memcmp(sl, last, sizeof sl) != 0) {
+            memcpy(last, sl, sizeof sl);
+            logf("radiovol: game volume sliders %d %d %d %d %d %d", sl[0], sl[1], sl[2], sl[3], sl[4], sl[5]);
         }
     }
     if (want_mute) {
@@ -1081,6 +1072,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     load_state();
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, 0);
     g_game_vol = g_cfg.game_radio_volume;
+    if (g_cfg.media_slider >= 0 && g_cfg.media_slider < 6)
+        fm::radio_volume_hook_install(&logf, fm::kSliderVars[g_cfg.media_slider]);
     logf("custom-radio: remembered: last choice %s", g_last_custom ? "Custom" : "another station");
     g_engine_started = true;
 
