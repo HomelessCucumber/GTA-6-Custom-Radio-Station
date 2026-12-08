@@ -14,7 +14,6 @@
 //
 // Files (created on first run next to the plugin):   plugins\gta6-custom-radio\
 //   radio.ini     settings + key/button bindings
-//   stations.txt  Name=URL per line (http or https, MP3 streams, .m3u/.pls links ok)
 //   music\        your own mp3 / flac / wav / ogg files (sub-folders scanned)
 //   radio.log     this plugin's log (also mirrored into vise.log)
 
@@ -88,15 +87,15 @@ struct Config {
     int  volume = 35;
     int  start_station = 0;
     bool pause_unfocused = true;
-    int  key_toggle = VK_F8, key_pause = VK_PAUSE, key_next = VK_NEXT, key_prev = VK_PRIOR;
+    int  key_toggle = VK_F8, key_pause = VK_PAUSE, key_next = 0, key_prev = 0;
     int  key_next_track = VK_END, key_prev_track = VK_HOME, key_probe = VK_F7;
     int  key_vol_up = VK_OEM_6, key_vol_down = VK_OEM_4;
     WORD pad_toggle = 0;   // not needed in wheel mode
     WORD pad_pause = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_X;
     WORD pad_next_track = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_A;
     WORD pad_prev_track = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_B;
-    WORD pad_next = XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_DPAD_UP;
-    WORD pad_prev = XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_DPAD_DOWN;
+    WORD pad_next = 0;   // music sources: only Local Music now
+    WORD pad_prev = 0;
     WORD pad_probe = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_BACK;
     WORD pad_vol_up = 0, pad_vol_down = 0, pad_shuffle = 0;
     int  key_shuffle = 0;
@@ -122,19 +121,14 @@ const char kDefaultIni[] =
     "mute_game_radio=1\n"
     "shuffle=1\n"
     "volume=35\n"
-    "; 0 = first station (Local Music if music\\ has files)\n"
-    "start_station=0\n"
     "pause_when_unfocused=1\n"
     ";\n"
     "; Keyboard: F1-F12, PGUP, PGDN, HOME, END, INSERT, DELETE, PAUSE, NUMPLUS, NUMMINUS,\n"
     "; a letter/digit, [ ] - = , or a hex virtual-key code like 0x77. Leave empty to disable.\n"
-    "; next/prev track on an internet station switches station instead.\n"
     "key_toggle=F8\n"
     "key_pause=PAUSE\n"
     "key_next_track=END\n"
     "key_prev_track=HOME\n"
-    "key_next=PGDN\n"
-    "key_prev=PGUP\n"
     "key_vol_up=]\n"
     "key_vol_down=[\n"
     "; radio wheel probe (read-only, writes results to radio.log)\n"
@@ -146,8 +140,6 @@ const char kDefaultIni[] =
     "pad_pause=RB+X\n"
     "pad_next_track=RB+A\n"
     "pad_prev_track=RB+B\n"
-    "pad_next=LB+UP\n"
-    "pad_prev=LB+DOWN\n"
     "pad_probe=RB+BACK\n"
     "; volume / shuffle on the controller (empty = not bound), e.g. LB+RIGHT\n"
     "pad_vol_up=\n"
@@ -714,7 +706,6 @@ std::wstring module_dir()
 
 } // namespace
 
-#include "default_stations.inc"
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 {
@@ -737,7 +728,6 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     CreateDirectoryW((dir + L"\\music").c_str(), nullptr);
     write_text_if_missing(dir + L"\\radio.ini", kDefaultIni);
     add_missing_ini_keys(dir + L"\\radio.ini");
-    write_text_if_missing(dir + L"\\stations.txt", kDefaultStations);
     g_log_file = _wfopen((dir + L"\\radio.log").c_str(), L"w");
 
     if (migrated) logf("custom-radio: moved your settings and music from plugins\\gta6-fm to plugins\\gta6-custom-radio");
@@ -756,9 +746,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     scan_music(dir + L"\\music", files);
     std::vector<fm::Station> stations;
     if (!files.empty()) stations.push_back({L"Local Music", ""});
-    for (auto& s : load_stations(dir + L"\\stations.txt")) stations.push_back(std::move(s));
 
-    logf("custom-radio: %zu local files, %zu stations, mode=%s, data folder %s", files.size(), stations.size(),
+    logf("custom-radio: %zu music files, mode=%s, data folder %s", files.size(),
          g_cfg.wheel_mode ? "wheel" : g_cfg.radio_off_mode ? "radio_off" : "hotkey", narrow(dir).c_str());
 
     if (HMODULE xi = LoadLibraryW(L"xinput1_4.dll"))
@@ -775,16 +764,15 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         return VISE_OK;
     }
     if (stations.empty()) {
-        logf("custom-radio: no stations and no music files; add some to %s", narrow(dir).c_str());
+        logf("custom-radio: no music files found; put some in %s\\music and restart", narrow(dir).c_str());
         flush_log_to_host();
         return VISE_OK;
     }
 
     g_state_path = dir + L"\\state.ini";
     load_state();
-    const int first = (g_saved_station >= 0 && g_saved_station < (int)stations.size()) ? g_saved_station : g_cfg.start_station;
-    g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, first);
-    logf("custom-radio: remembered: last choice %s, Custom source %d", g_last_custom ? "Custom" : "another station", first + 1);
+    g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, 0);
+    logf("custom-radio: remembered: last choice %s", g_last_custom ? "Custom" : "another station");
     g_engine_started = true;
 
     if (api.register_tick(&on_tick, nullptr, &g_tick) == VISE_OK) {

@@ -5,7 +5,7 @@ GTA6 CUSTOM RADIO
 Your own radio station on GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 
 GTA6 Custom Radio adds a Custom station to the radio wheel. On it you can play your own music
-(MP3, FLAC, WAV, OGG) or internet radio streams while you drive. Custom is a separate station
+(MP3, FLAC, WAV, OGG) while you drive. Custom is a separate station
 with its own name, so the game's real stations aren't changed.
 
 CREDITS
@@ -14,8 +14,8 @@ CREDITS
 This mod is a PC/VISE port of GTA6-FM by mastersword64, originally a PS5 mod:
 https://github.com/mastersword64/GTA6-FM
 
-It's built on his work: the idea, the radio-wheel approach, the internet radio and music player
-design, and the default station list all come from GTA6-FM. The audio decoders (dr_mp3, dr_flac,
+It's built on his work: the idea, the radio-wheel approach and the music player design all come
+from GTA6-FM. The audio decoders (dr_mp3, dr_flac,
 dr_wav by David Reid, stb_vorbis by Sean Barrett) come with his project.
 It runs on VISE by letilav0: https://github.com/letilav0/VISE
 
@@ -35,17 +35,16 @@ INSTALL
 
    <runner folder>\plugins\gta6-custom-radio.asi
    <runner folder>\plugins\gta6-custom-radio\radio.ini
-   <runner folder>\plugins\gta6-custom-radio\stations.txt
    <runner folder>\plugins\gta6-custom-radio\music\
 
 2. Put your music in plugins\gta6-custom-radio\music\. Sub-folders are fine.
 3. Start the game, get in a car, open the radio wheel and pick the new station.
 
-Updating: replace gta6-custom-radio.asi only. Keep your own radio.ini and stations.txt;
+Updating: replace gta6-custom-radio.asi only. Keep your own radio.ini;
 settings added in newer versions are appended to your radio.ini automatically.
 
 Coming from the earlier test version (gta6-fm.asi): delete plugins\gta6-fm.asi. The first
-time the game starts, your plugins\gta6-fm folder (settings, music, stations) is moved to
+time the game starts, your plugins\gta6-fm folder (settings and music) is moved to
 plugins\gta6-custom-radio automatically. The mod stays off while the old gta6-fm.asi is still there.
 
 Uninstalling: delete plugins\gta6-custom-radio.asi and the plugins\gta6-custom-radio folder. The mod doesn't change
@@ -56,7 +55,7 @@ HOW TO USE
 
 - Pick Custom on the radio wheel in any car to hear your music. Pick another station to switch back.
 - Custom pauses when you pause the game, get out of the car or switch away from the game window,
-  and resumes where it left off. (A live internet station reconnects instead.)
+  and resumes where it left off.
 - After you load a save, your car goes back to Custom if that was your last choice.
 - The music only plays while you're in a vehicle.
 
@@ -68,24 +67,17 @@ Controls (defaults)
   Next song                                                 RB + A                 End
   Previous song (restarts the song if more than 3 s in)     RB + B                 Home
   Pause / play                                              RB + X                 Pause
-  Next / previous source (Local Music, internet stations)   LB + D-Pad Up / Down   Page Down / Page Up
   Volume up / down                                          (not set)              ] / [
   Custom on / off without the wheel                         (not set)              F8
 
 The song and pause buttons only work while Custom is playing, so they don't get in the way of the
-game's own controls. On an internet station, next/previous song switches to the next/previous source.
+game's own controls.
 
-Music sources
-~~~~~~~~~~~~~
+Your music
+~~~~~~~~~~
 
-Custom has a list of sources, and you switch between them with LB + D-Pad Up / Down:
-
-1. Local Music: everything in plugins\gta6-custom-radio\music\ (only listed if the folder has files)
-2. Internet stations from plugins\gta6-custom-radio\stations.txt, in file order
-
-stations.txt has one station per line, as Name=URL. Lines starting with # are comments.
-http:// and https:// both work, and .m3u / .pls playlist links are followed. Streams must be
-MP3 (AAC and OGG streams aren't supported). The default list is the one from the original GTA6-FM.
+Custom plays the music files in plugins\gta6-custom-radio\music\ (MP3, FLAC, WAV, OGG).
+Sub-folders are scanned too. Restart the game after adding music, because the folder is read at startup.
 
 SETTINGS (PLUGINS\GTA6-CUSTOM-RADIO\RADIO.INI)
 ------------------------------------
@@ -116,10 +108,6 @@ General
       1 = play Local Music in random order (each song once before any repeats), 0 = folder
       order.
 
-  start_station   (default: 0)
-      Source to start on the first time: 0 = first (Local Music if music\ has files). After
-      that, the mod remembers your last source.
-
   pause_when_unfocused   (default: 1)
       1 = pause when you switch away from the game window.
 
@@ -146,8 +134,6 @@ a letter or digit, [ ] - = ,, or a key code like 0x77. Leave empty to turn a key
   key_next_track   END       Next song
   key_prev_track   HOME      Previous song
   key_pause        PAUSE     Pause / play
-  key_next         PGDN      Next source
-  key_prev         PGUP      Previous source
   key_vol_up       ]         Volume up
   key_vol_down     [         Volume down
   key_shuffle      (empty)   Shuffle on / off
@@ -165,8 +151,6 @@ Values: buttons joined with +: RB LB A B X Y UP DOWN LEFT RIGHT BACK START LS RS
   pad_next_track   RB+A      Next song
   pad_prev_track   RB+B      Previous song
   pad_pause        RB+X      Pause / play
-  pad_next         LB+UP     Next source
-  pad_prev         LB+DOWN   Previous source
   pad_vol_up       (empty)   Volume up
   pad_vol_down     (empty)   Volume down
   pad_shuffle      (empty)   Shuffle on / off
@@ -178,7 +162,7 @@ FILES THE MOD WRITES
 
 - plugins\gta6-custom-radio\radio.log: what the mod did this session (also mirrored into VISE's vise.log).
   Include it when reporting a problem.
-- plugins\gta6-custom-radio\state.ini: remembers whether your last station was Custom and which source it was on.
+- plugins\gta6-custom-radio\state.ini: remembers whether your last station was Custom.
   Safe to delete.
 
 TROUBLESHOOTING
@@ -186,8 +170,7 @@ TROUBLESHOOTING
 
 - Custom isn't on the wheel: get out of the car and back in. Check radio.log for lines starting with wheel:.
 - The game stays on a black screen while loading: set custom_text=0 in radio.ini.
-- No music: make sure music\ has supported files (the first line of radio.log says how many were found)
-  or that your stream URL is an MP3 stream.
+- No music: make sure music\ has supported files (the first line of radio.log says how many were found).
 - A song plays under your music: check that silence_clone=1.
 - Saves: with the mod installed, a save made on Custom loads back onto Custom. Without the mod, the game
   most likely just picks a normal station for that car. To be safe, switch to a normal station before saving.

@@ -55,11 +55,17 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           VER="v$(tr -d ' \r\n' < VERSION)"
           if gh release view "$VER" >/dev/null 2>&1; then
-            echo "Release $VER already exists; bump VERSION to publish a new one."
-          else
-            gh release create "$VER" dist/GTA6-Custom-Radio.zip --target "$GITHUB_SHA" \
-              --title "GTA6 Custom Radio $VER" --notes-file .github/release_notes.md
+            # "[republish]" in the commit message replaces the release (and its tag) of the same version.
+            if [[ "$COMMIT_MSG" == *"[republish]"* ]]; then
+              gh release delete "$VER" --cleanup-tag --yes
+            else
+              echo "Release $VER already exists; bump VERSION (or commit with [republish]) to publish."
+              exit 0
+            fi
           fi
+          gh release create "$VER" dist/GTA6-Custom-Radio.zip --target "$GITHUB_SHA" \
+            --title "GTA6 Custom Radio $VER" --notes-file .github/release_notes.md
