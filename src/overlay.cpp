@@ -130,18 +130,19 @@ void text(Canvas& c, HFONT font, const std::string& s, int x, int y, bool right_
     SetTextColor(c.mdc, RGB(255, 255, 255));
     SIZE sz{};
     GetTextExtentPoint32A(c.mdc, s.c_str(), (int)s.size(), &sz);
-    const int tx = right_align ? x - sz.cx : x;
-    const int ty = y - sz.cy / 2;
+    const int tw = (int)sz.cx, th = (int)sz.cy;
+    const int tx = right_align ? x - tw : x;
+    const int ty = y - th / 2;
     TextOutA(c.mdc, tx, ty, s.c_str(), (int)s.size());
     SelectObject(c.mdc, of);
-    const int sh = std::max(1, sz.cy / 14);   // shadow offset
+    const int sh = std::max(1, th / 14);   // shadow offset
     for (int pass = 0; pass < 2; ++pass) {
         const int ox = pass == 0 ? sh : 0, oy = pass == 0 ? sh : 0;
         const float v = pass == 0 ? 0.f : 1.f, k = pass == 0 ? 0.6f : 1.f;
-        for (int yy = std::max(0, ty); yy < std::min(c.h, ty + sz.cy); ++yy) {
+        for (int yy = std::max(0, ty); yy < std::min(c.h, ty + th); ++yy) {
             const int dy = yy + oy;
             if (dy < 0 || dy >= c.h) continue;
-            for (int xx = std::max(0, tx); xx < std::min(c.w, tx + sz.cx); ++xx) {
+            for (int xx = std::max(0, tx); xx < std::min(c.w, tx + tw); ++xx) {
                 const int dx = xx + ox;
                 if (dx < 0 || dx >= c.w) continue;
                 const uint32_t m = c.mask[yy * c.w + xx];
