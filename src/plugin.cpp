@@ -456,7 +456,7 @@ WORD g_pad_now = 0;
 BYTE g_lt = 0, g_rt = 0;
 double g_scrub_timer = 0.0;
 double g_trace_timer = 0.0;
-bool g_radio_on_seen = false;          // _GET_ENTITY_RADIO_IS_ON has reported "on" at least once
+bool g_custom_live = false;            // in a vehicle, radio on, Custom tuned (last tick)
 int g_radio_on_last = -1;
 
 void poll_pad()
@@ -584,7 +584,8 @@ void VISE_CALL on_tick(void*, double dt)
     }
     if (k_next) { g_engine.next_station(); announce(); g_saved_station = g_engine.station_index(); save_state(); }
     if (k_prev) { g_engine.prev_station(); announce(); g_saved_station = g_engine.station_index(); save_state(); }
-    const bool custom_selected_prev = g_active || g_user_paused;
+    // Song/pause buttons only while Custom is tuned AND the car radio is on (state from the last tick).
+    const bool custom_selected_prev = g_custom_live;
     if (g_trace_timer > 0.0) {
         g_trace_timer -= dt;
         if (g_trace_timer <= 0.0) fm::locate_station_hashes(&logf, fm::text_hook_trace_stop(&logf, 8.0));
@@ -689,14 +690,12 @@ void VISE_CALL on_tick(void*, double dt)
                 g_last_station_hash = h;
             }
             // The car radio can be switched off with Custom still the tuned station: don't play then.
-            // (Trusted only after the native has reported "on" once, so a bad reading can't mute Custom.)
             const bool on = inv.call<bool>(N::AUDIO::_GET_ENTITY_RADIO_IS_ON, veh);
-            if (on) g_radio_on_seen = true;
             if ((int)on != g_radio_on_last) {
                 logf("custom-radio: car radio %s", on ? "on" : "off");
                 g_radio_on_last = on;
             }
-            const bool radio_off = g_radio_on_seen && !on;
+            const bool radio_off = !on;
             selected = (h == fm::kCustomHash && !radio_off) || g_custom_on;
             // Remember the player's choice (0 = radio still starting / off: ignored).
             if (h != 0 && !g_restore_pending && (h == fm::kCustomHash) != g_last_custom) {
@@ -734,6 +733,7 @@ void VISE_CALL on_tick(void*, double dt)
         selected = g_custom_on;
     }
 
+    g_custom_live = selected && in_vehicle;
     const bool active = selected && in_vehicle && !g_user_paused && !g_game_paused &&
                         (focused || !g_cfg.pause_unfocused);
     if (active != g_active) {

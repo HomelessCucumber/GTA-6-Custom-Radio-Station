@@ -16,6 +16,7 @@
 #include "wheel_probe.hpp"
 
 #include <windows.h>
+#include <intrin.h>
 
 #include <atomic>
 #include <cstdio>
@@ -42,16 +43,26 @@ std::atomic<bool> g_trace_on{false};
 volatile LONG g_trace_hash[kTraceSlots];
 volatile LONG g_trace_count[kTraceSlots];
 void* volatile g_trace_obj[kTraceSlots];
+constexpr int kStackCells = 48;
+uint64_t g_trace_stack[kTraceSlots][8];   // game-code return addresses seen on the 10th lookup
+uintptr_t g_game_lo = 0;
 volatile LONG g_custom_lookups = 0;
 
-void trace_record(uint32_t hash, void* obj)
+void trace_record(uint32_t hash, void* obj, void** sp)
 {
     uint32_t i = (hash * 2654435761u) & (kTraceSlots - 1);
     for (int n = 0; n < 64; ++n, i = (i + 1) & (kTraceSlots - 1)) {
         const LONG cur = g_trace_hash[i];
         if (cur == (LONG)hash || (cur == 0 && InterlockedCompareExchange(&g_trace_hash[i], (LONG)hash, 0) == 0) ||
             g_trace_hash[i] == (LONG)hash) {
-            InterlockedIncrement(&g_trace_count[i]);
+            if (InterlockedIncrement(&g_trace_count[i]) == 10 && g_game_lo) {
+                // Busy label: remember which game code asked for it (return addresses on the stack).
+                int k = 0;
+                for (int c = 0; c < kStackCells && k < 8; ++c) {
+                    const uint64_t v = (uint64_t)(uintptr_t)sp[c];
+                    if (v >= g_game_lo && v < g_game_lo + 0x10000000ull) g_trace_stack[i][k++] = v - g_game_lo;
+                }
+            }
             if (obj && !g_trace_obj[i]) g_trace_obj[i] = obj;
             return;
         }
@@ -66,7 +77,8 @@ void* __fastcall detour(uint32_t dict, uint32_t hash)
     }
     void* r = g_orig(dict, hash);
     if (r && hash == g_template_label && !g_template.load()) g_template = r;
-    if (g_trace_on.load(std::memory_order_relaxed)) trace_record(hash, r);
+    if (g_trace_on.load(std::memory_order_relaxed))
+        trace_record(hash, r, reinterpret_cast<void**>(_AddressOfReturnAddress()));
     return r;
 }
 
@@ -145,18 +157,22 @@ long text_hook_custom_lookups() { return g_custom_lookups; }
 
 void text_hook_trace_start()
 {
-    for (int i = 0; i < kTraceSlots; ++i) { g_trace_hash[i] = 0; g_trace_count[i] = 0; g_trace_obj[i] = nullptr; }
+    g_game_lo = (uintptr_t)find_game_base();
+    for (int i = 0; i < kTraceSlots; ++i) {
+        g_trace_hash[i] = 0; g_trace_count[i] = 0; g_trace_obj[i] = nullptr;
+        for (auto& v : g_trace_stack[i]) v = 0;
+    }
     g_trace_on = true;
 }
 
 std::vector<uint32_t> text_hook_trace_stop(LogFn L, double seconds)
 {
     g_trace_on = false;
-    struct Row { uint32_t hash; long count; uintptr_t obj; };
+    struct Row { uint32_t hash; long count; uintptr_t obj; int slot; };
     static Row rows[kTraceSlots];
     int n = 0;
     for (int i = 0; i < kTraceSlots; ++i)
-        if (g_trace_hash[i]) rows[n++] = {(uint32_t)g_trace_hash[i], g_trace_count[i], (uintptr_t)g_trace_obj[i]};
+        if (g_trace_hash[i]) rows[n++] = {(uint32_t)g_trace_hash[i], g_trace_count[i], (uintptr_t)g_trace_obj[i], i};
     // Most frequent first.
     for (int a = 0; a < n; ++a)
         for (int b = a + 1; b < n; ++b)
@@ -170,6 +186,12 @@ std::vector<uint32_t> text_hook_trace_stop(LogFn L, double seconds)
         }
         L("texttrace: %08X x%-5ld %s%s", rows[i].hash, rows[i].count, text,
           rows[i].hash == kCustomLabel ? "   <== Custom's name" : "");
+        if (rows[i].count >= 10) {
+            const uint64_t* st = g_trace_stack[rows[i].slot];
+            L("texttrace:     callers: %llX %llX %llX %llX %llX %llX %llX %llX", (unsigned long long)st[0],
+              (unsigned long long)st[1], (unsigned long long)st[2], (unsigned long long)st[3], (unsigned long long)st[4],
+              (unsigned long long)st[5], (unsigned long long)st[6], (unsigned long long)st[7]);
+        }
     }
     // Labels the wheel keeps asking for (per-frame text such as the current song's title/artist).
     std::vector<uint32_t> busy;
