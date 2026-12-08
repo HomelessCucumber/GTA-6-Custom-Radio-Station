@@ -24,7 +24,6 @@
 #include "meta_hook.hpp"
 #include "song_hook.hpp"
 #include "overlay.hpp"
-#include "vol_probe.hpp"
 #include "radio_volume_hook.hpp"
 
 #include <vise_game.hpp>
@@ -758,9 +757,7 @@ void VISE_CALL on_tick(void*, double dt)
         for (int32_t i = 0; i < pi.unlocked && i < 128; ++i)
             pi.hashes.push_back(inv.call<uint32_t>(N::AUDIO::GET_RADIO_STATION_NAME, i));
         fm::run_wheel_probe(pi, &logf);
-        fm::vol_probe_arm(&logf);
     }
-    fm::vol_probe_tick(&logf, g_game_paused, dt);
     if (k_up) { g_engine.change_volume(5); logf("custom-radio: volume %d", g_engine.volume()); }
     if (k_down) { g_engine.change_volume(-5); logf("custom-radio: volume %d", g_engine.volume()); }
 
