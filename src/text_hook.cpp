@@ -47,6 +47,8 @@ struct DynSlot {
     int next = 0;                         // which of the two buffers to write next
 };
 DynSlot g_dyn[kDynSlots];
+constexpr uint32_t kWheelOpenLabel = 0x6CE078BDu;   // "Open": asked for every frame while the radio wheel is up
+std::atomic<unsigned long long> g_open_ms{0};
 uint8_t* g_dyn_mem = nullptr;             // kDynSlots x 2 x 0x800: {object 0x10, text}
 
 // Diagnostics: which text labels are looked up (and how often) during a short window.
@@ -95,6 +97,7 @@ void* __fastcall detour(uint32_t dict, uint32_t hash)
     if (hash == kCustomLabel) {
         if (void* f = g_fake.load()) return f;
     }
+    if (hash == kWheelOpenLabel) g_open_ms.store(GetTickCount64(), std::memory_order_relaxed);
     for (auto& d : g_dyn) {
         if (d.label.load(std::memory_order_relaxed) == hash) {
             d.last_ms.store(GetTickCount64(), std::memory_order_relaxed);
@@ -306,6 +309,8 @@ bool text_hook_set_dynamic(uint32_t label, const std::string& text)
     d.obj = o;
     return true;
 }
+
+unsigned long long text_hook_wheel_open_ms() { return g_open_ms.load(); }
 
 unsigned long long text_hook_last_lookup_ms(uint32_t label)
 {

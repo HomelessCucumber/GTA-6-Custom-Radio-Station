@@ -493,6 +493,7 @@ int g_song_state = 0;                  // 0 = not set up, 1 = hooks in, 2 = unav
 unsigned g_song_shown = 0;             // engine song id the wheel text was last set for
 int g_song_pair = 1;                   // label pair in use (the first song switches to pair 0)
 fm::HudBlock* g_hud = nullptr;
+bool g_hud_show_last = false;
 HWND g_game_wnd = nullptr;
 
 BOOL CALLBACK find_game_window(HWND w, LPARAM out)
@@ -807,9 +808,15 @@ void VISE_CALL on_tick(void*, double dt)
         }
         if (g_hud) {
             // The wheel asks for the song title every frame while it shows it.
-            const unsigned long long seen = std::max(fm::text_hook_last_lookup_ms(fm::kSongTitleLabels[0]),
-                                                     fm::text_hook_last_lookup_ms(fm::kSongTitleLabels[1]));
+            // Wheel on screen: its "Open" prompt (or Custom's song title) is looked up every frame.
+            const unsigned long long seen = std::max({fm::text_hook_wheel_open_ms(),
+                                                      fm::text_hook_last_lookup_ms(fm::kSongTitleLabels[0]),
+                                                      fm::text_hook_last_lookup_ms(fm::kSongTitleLabels[1])});
             const bool show = g_custom_live && seen && GetTickCount64() - seen < 250;
+            if (show != g_hud_show_last) {
+                g_hud_show_last = show;
+                logf("hud: song bar %s (screen %ux%u)", show ? "shown" : "hidden", g_hud->screen_w, g_hud->screen_h);
+            }
             if (!g_game_wnd || !IsWindow(g_game_wnd)) {
                 g_game_wnd = nullptr;
                 EnumWindows(find_game_window, reinterpret_cast<LPARAM>(&g_game_wnd));

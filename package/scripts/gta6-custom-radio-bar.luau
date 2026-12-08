@@ -13,6 +13,10 @@ local retry = 0.0
 local last_seq = -1
 local stale = 0.0
 
+local hud_frames = 0
+local drawn = 0
+local status_timer = 0.0
+
 local bar = { show = false, pos = 0.0, len = 0.0, x = 0.0, y = 0.0, w = 0.0, h = 0.0,
               sw = 0, sh = 0, fill = { 1.0, 0.55, 0.0, 1.0 }, back = { 1.0, 1.0, 1.0, 0.25 } }
 
@@ -27,6 +31,15 @@ local function find_block(): number?
 end
 
 vise.on_tick(function(dt: number)
+    status_timer -= dt
+    if status_timer <= 0 then
+        status_timer = 2.0
+        pcall(function()
+            vise.storage.set("status", string.format("ui=%s block=%s show=%s len=%.1f screen=%dx%d hud_frames=%d drawn=%d",
+                tostring(vise.ui.available()), block and string.format("%X", block) or "none", tostring(bar.show),
+                bar.len, bar.sw, bar.sh, hud_frames, drawn))
+        end)
+    end
     if not block then
         retry -= dt
         if retry > 0 then return end
@@ -69,6 +82,7 @@ local function mmss(t: number): string
 end
 
 vise.ui.on_hud(function()
+    hud_frames += 1
     if not bar.show or bar.len <= 0 or bar.sw <= 0 or bar.sh <= 0 then return end
     local x = bar.x * bar.sw
     local y = bar.y * bar.sh
@@ -76,6 +90,7 @@ vise.ui.on_hud(function()
     local h = math.max(2, bar.h * bar.sh)
     local t = math.clamp(bar.pos / bar.len, 0, 1)
     local f, k = bar.fill, bar.back
+    drawn += 1
     vise.ui.draw_rect(x, y, w, h, k[1], k[2], k[3], k[4], h / 2)
     if t > 0 then
         vise.ui.draw_rect(x, y, math.max(h, w * t), h, f[1], f[2], f[3], f[4], h / 2)

@@ -28,5 +28,7 @@ long text_hook_custom_lookups();
 bool text_hook_set_dynamic(uint32_t label, const std::string& text);
 // GetTickCount64() of the last time the game looked up a dynamic label (0 = never).
 unsigned long long text_hook_last_lookup_ms(uint32_t label);
+// GetTickCount64() of the last frame the radio wheel was on screen (0 = never).
+unsigned long long text_hook_wheel_open_ms();
 
 } // namespace fm
