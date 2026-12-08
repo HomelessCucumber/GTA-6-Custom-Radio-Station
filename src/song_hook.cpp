@@ -41,6 +41,7 @@ std::atomic<uint64_t> g_veh_lo{0}, g_veh_hi{0};   // vehicle playing Custom (0 =
 // Diagnostics: the last entity the wheel asked about while the game had no text for it.
 std::atomic<uint64_t> g_asked_lo{0}, g_asked_hi{0};
 std::atomic<uint32_t> g_answered{0};
+std::atomic<unsigned long long> g_last_answer_ms{0};   // the wheel polls these every frame while it is open
 uint64_t g_reported_lo = 0, g_reported_hi = 0;
 uint32_t g_reported_answered = 0;
 
@@ -53,7 +54,10 @@ uint32_t answer(int which, const uint64_t* entity)
     g_asked_hi.store(hi, std::memory_order_relaxed);
     if (!(lo | hi) || lo != g_veh_lo.load(std::memory_order_relaxed) || hi != g_veh_hi.load(std::memory_order_relaxed)) return 0;
     const uint32_t label = text_hook_song_label(which == 1);
-    if (label) g_answered.fetch_add(1, std::memory_order_relaxed);
+    if (label) {
+        g_answered.fetch_add(1, std::memory_order_relaxed);
+        g_last_answer_ms.store(GetTickCount64(), std::memory_order_relaxed);
+    }
     return label;
 }
 
@@ -150,5 +154,7 @@ void song_hook_report(LogFn L)
     if (n && !g_reported_answered) L("song: the radio wheel now gets Custom's song / artist lines");
     g_reported_answered = n;
 }
+
+unsigned long long song_hook_last_answer_ms() { return g_last_answer_ms.load(); }
 
 } // namespace fm

@@ -858,9 +858,9 @@ void VISE_CALL on_tick(void*, double dt)
     }
     if (g_song_state == 1) {
         const fm::NowPlaying np = g_engine.now_playing();
-        // Wheel on screen: its "Open" prompt is looked up every frame.
-        const unsigned long long seen = fm::text_hook_wheel_open_ms();
-        const bool show = g_custom_live && seen && GetTickCount64() - seen < 250;
+        // Wheel on screen: it asks for Custom's song line every frame while it is open.
+        const unsigned long long seen = fm::song_hook_last_answer_ms();
+        const bool show = g_custom_live && seen && GetTickCount64() - seen < 300;
         if (show != g_bar_show_last) {
             g_bar_show_last = show;
             logf("bar: %s", show ? "shown" : "hidden");
