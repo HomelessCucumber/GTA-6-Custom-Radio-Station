@@ -68,6 +68,9 @@ struct Source {
     bool title_changed = false;
     // Returns frames written (interleaved s16). 0 = end of source / error.
     virtual size_t read(int16_t* out, size_t frames) = 0;
+    // Jump to a PCM frame (local files only). Length in frames, 0 = unknown.
+    virtual bool seek(uint64_t) { return false; }
+    virtual uint64_t length() { return 0; }
 };
 
 struct Mp3File : Source {
@@ -80,6 +83,26 @@ struct Mp3File : Source {
     }
     ~Mp3File() override { if (ok) drmp3_uninit(&mp3); }
     size_t read(int16_t* o, size_t f) override { return ok ? (size_t)drmp3_read_pcm_frames_s16(&mp3, f, o) : 0; }
+    std::vector<drmp3_seek_point> points;
+    uint64_t len = 0;
+    bool indexed = false;
+    void index()
+    {
+        // Built on first seek: lets later jumps go straight to the right spot instead of decoding from the start.
+        if (indexed || !ok) return;
+        indexed = true;
+        const drmp3_uint64 cur = mp3.currentPCMFrame;
+        len = drmp3_get_pcm_frame_count(&mp3);
+        points.resize(1024);
+        drmp3_uint32 n = (drmp3_uint32)points.size();
+        if (drmp3_calculate_seek_points(&mp3, &n, points.data())) {
+            points.resize(n);
+            drmp3_bind_seek_table(&mp3, n, points.data());
+        }
+        drmp3_seek_to_pcm_frame(&mp3, cur);
+    }
+    bool seek(uint64_t f) override { index(); return ok && drmp3_seek_to_pcm_frame(&mp3, f); }
+    uint64_t length() override { index(); return len; }
 };
 
 struct FlacFile : Source {
@@ -91,6 +114,8 @@ struct FlacFile : Source {
     }
     ~FlacFile() override { if (fl) drflac_close(fl); }
     size_t read(int16_t* o, size_t f) override { return fl ? (size_t)drflac_read_pcm_frames_s16(fl, f, o) : 0; }
+    bool seek(uint64_t f) override { return fl && drflac_seek_to_pcm_frame(fl, f); }
+    uint64_t length() override { return fl ? fl->totalPCMFrameCount : 0; }
 };
 
 struct WavFile : Source {
@@ -103,6 +128,8 @@ struct WavFile : Source {
     }
     ~WavFile() override { if (ok) drwav_uninit(&wav); }
     size_t read(int16_t* o, size_t f) override { return ok ? (size_t)drwav_read_pcm_frames_s16(&wav, f, o) : 0; }
+    bool seek(uint64_t f) override { return ok && drwav_seek_to_pcm_frame(&wav, f); }
+    uint64_t length() override { return ok ? wav.totalPCMFrameCount : 0; }
 };
 
 struct OggFile : Source {
@@ -120,6 +147,8 @@ struct OggFile : Source {
         rate = info.sample_rate;
     }
     ~OggFile() override { if (v) stb_vorbis_close(v); }
+    bool seek(uint64_t f) override { return v && stb_vorbis_seek(v, (unsigned)f); }
+    uint64_t length() override { return v ? stb_vorbis_stream_length_in_samples(v) : 0; }
     size_t read(int16_t* o, size_t f) override
     {
         if (!v) return 0;
@@ -529,6 +558,8 @@ void RadioEngine::prev_track()
 
 void RadioEngine::heartbeat() { hb_ms_ = GetTickCount64(); }
 
+void RadioEngine::seek_by(int ms) { seek_ms_ += ms; }
+
 void RadioEngine::change_volume(int d) { volume_ = std::clamp(volume_.load() + d, 0, 100); }
 
 std::wstring RadioEngine::station_name(int i) const
@@ -626,6 +657,25 @@ void RadioEngine::worker()
         }
 
         if (!was_playing) { out.resume(); was_playing = true; }
+
+        // Scrubbing: move through the current song (local files).
+        if (const int ms = seek_ms_.exchange(0); ms != 0 && !is_stream(src_station) && src->rate) {
+            const int64_t step = (int64_t)ms * src->rate / 1000;
+            const int64_t target = std::max<int64_t>(0, (int64_t)played + step);
+            const uint64_t len = src->length();
+            if (len && (uint64_t)target >= len) {
+                src.reset();            // past the end: next song
+                out.flush();
+                continue;
+            }
+            if (src->seek((uint64_t)target)) {
+                out.flush();
+                played = (uint64_t)target;
+                const unsigned pos = (unsigned)(played / src->rate), tot = (unsigned)(len / src->rate);
+                log_("custom-radio: %s to %u:%02u / %u:%02u", ms > 0 ? "forward" : "back", pos / 60, pos % 60, tot / 60,
+                     tot % 60);
+            }
+        }
 
         size_t frames = 0;
         int16_t* buf = out.acquire(100, &frames);

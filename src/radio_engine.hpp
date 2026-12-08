@@ -34,6 +34,7 @@ public:
     void next_track();                // local music: next file; stream: next station
     void prev_track();                // local music: previous file (restart if >3 s in); stream: previous station
     void change_volume(int delta);
+    void seek_by(int ms);             // scrub the current song (local files); negative = back
     void set_shuffle(bool on) { shuffle_ = on; reshuffle_req_ = true; }
     void heartbeat();                 // called every game tick; audio pauses if ticks stop (game paused)
 
@@ -58,7 +59,8 @@ private:
     std::atomic<int>  station_{0};
     std::atomic<int>  station_gen_{0};   // bumped on station change / skip
     std::atomic<unsigned long long> hb_ms_{0};
-    std::atomic<int>  track_cmd_{0};     // 0 = next file, 2 = previous file
+    std::atomic<int>  track_cmd_{0};
+    std::atomic<int>  seek_ms_{0};     // 0 = next file, 2 = previous file
     bool is_stream(int i) const { return i >= 0 && i < (int)stations_.size() && !stations_[i].url.empty(); }
 };
 

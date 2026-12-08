@@ -28,6 +28,7 @@
 #include <windows.h>
 #include <xinput.h>
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -98,6 +99,9 @@ struct Config {
     WORD pad_prev = 0;
     WORD pad_probe = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_BACK;
     WORD pad_vol_up = 0, pad_vol_down = 0, pad_shuffle = 0;
+    WORD pad_scrub_hold = XINPUT_GAMEPAD_DPAD_LEFT;   // hold this, then RT/LT scrub
+    int  scrub_step = 5;                              // seconds per step
+    int  key_scrub_fwd = 0, key_scrub_back = 0;
     int  key_shuffle = 0;
 };
 
@@ -145,6 +149,12 @@ const char kDefaultIni[] =
     "pad_vol_up=\n"
     "pad_vol_down=\n"
     "pad_shuffle=\n"
+    "; scrubbing: hold pad_scrub_hold, then RT = forward, LT = back (press fully to go 3x faster)\n"
+    "pad_scrub_hold=LEFT\n"
+    "scrub_step_seconds=5\n"
+    "; keyboard scrubbing (held keys repeat), e.g. key_scrub_fwd=0x27 for the right arrow\n"
+    "key_scrub_fwd=\n"
+    "key_scrub_back=\n"
     "key_shuffle=\n";
 
 std::string trim(std::string s)
@@ -315,6 +325,10 @@ Config load_config(const std::wstring& path)
         else if (k == "PAD_VOL_UP") c.pad_vol_up = parse_pad(v);
         else if (k == "PAD_VOL_DOWN") c.pad_vol_down = parse_pad(v);
         else if (k == "PAD_SHUFFLE") c.pad_shuffle = parse_pad(v);
+        else if (k == "PAD_SCRUB_HOLD") c.pad_scrub_hold = parse_pad(v);
+        else if (k == "SCRUB_STEP_SECONDS") c.scrub_step = atoi(v.c_str());
+        else if (k == "KEY_SCRUB_FWD") c.key_scrub_fwd = parse_key(v);
+        else if (k == "KEY_SCRUB_BACK") c.key_scrub_back = parse_key(v);
         else if (k == "KEY_SHUFFLE") c.key_shuffle = parse_key(v);
     });
     return c;
@@ -438,6 +452,8 @@ struct EdgeKeys {
 
 WORD g_pad_prev = 0;
 WORD g_pad_now = 0;
+BYTE g_lt = 0, g_rt = 0;
+double g_scrub_timer = 0.0;
 
 void poll_pad()
 {
@@ -446,7 +462,12 @@ void poll_pad()
     if (!g_xinput) return;
     for (DWORD i = 0; i < 4; ++i) {
         XINPUT_STATE st{};
-        if (g_xinput(i, &st) == ERROR_SUCCESS) { g_pad_now = st.Gamepad.wButtons; return; }
+        if (g_xinput(i, &st) == ERROR_SUCCESS) {
+            g_pad_now = st.Gamepad.wButtons;
+            g_lt = st.Gamepad.bLeftTrigger;
+            g_rt = st.Gamepad.bRightTrigger;
+            return;
+        }
     }
 }
 
@@ -560,6 +581,25 @@ void VISE_CALL on_tick(void*, double dt)
     if (k_next) { g_engine.next_station(); announce(); g_saved_station = g_engine.station_index(); save_state(); }
     if (k_prev) { g_engine.prev_station(); announce(); g_saved_station = g_engine.station_index(); save_state(); }
     const bool custom_selected_prev = g_active || g_user_paused;
+    // Scrubbing (only while Custom is playing): hold the scrub button, then RT forward / LT back.
+    {
+        int dir = 0, mult = 1;
+        const bool hold = g_cfg.pad_scrub_hold && (g_pad_now & g_cfg.pad_scrub_hold) == g_cfg.pad_scrub_hold;
+        if (hold && g_rt > 40) { dir = 1; mult = g_rt > 220 ? 3 : 1; }
+        else if (hold && g_lt > 40) { dir = -1; mult = g_lt > 220 ? 3 : 1; }
+        else if (focused && g_cfg.key_scrub_fwd && (GetAsyncKeyState(g_cfg.key_scrub_fwd) & 0x8000)) dir = 1;
+        else if (focused && g_cfg.key_scrub_back && (GetAsyncKeyState(g_cfg.key_scrub_back) & 0x8000)) dir = -1;
+        if (dir && g_active) {
+            g_scrub_timer -= dt;
+            if (g_scrub_timer <= 0.0) {
+                g_engine.seek_by(dir * mult * std::max(1, g_cfg.scrub_step) * 1000);
+                g_scrub_timer = 0.25;
+            }
+        } else {
+            g_scrub_timer = 0.0;   // first press acts at once
+        }
+    }
+
     if (k_pause && custom_selected_prev) { g_user_paused = !g_user_paused; logf("custom-radio: %s", g_user_paused ? "paused" : "playing"); }
     if (k_ntrack && custom_selected_prev) { g_engine.next_track(); logf("custom-radio: next track"); }
     if (k_ptrack && custom_selected_prev) { g_engine.prev_track(); logf("custom-radio: previous track"); }
