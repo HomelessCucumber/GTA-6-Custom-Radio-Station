@@ -41,13 +41,15 @@ std::atomic<uint64_t> g_veh_lo{0}, g_veh_hi{0};   // vehicle playing Custom (0 =
 // Diagnostics: the last entity the wheel asked about while the game had no text for it.
 std::atomic<uint64_t> g_asked_lo{0}, g_asked_hi{0};
 std::atomic<uint32_t> g_answered{0};
-std::atomic<unsigned long long> g_last_answer_ms{0};   // the wheel polls these every frame while it is open
+std::atomic<unsigned long long> g_last_answer_ms{0};
+std::atomic<unsigned long long> g_last_call_ms{0};     // any station: the open wheel asks every frame   // the wheel polls these every frame while it is open
 uint64_t g_reported_lo = 0, g_reported_hi = 0;
 uint32_t g_reported_answered = 0;
 
 uint32_t answer(int which, const uint64_t* entity)
 {
     const uint32_t r = g_orig[which](entity);
+    g_last_call_ms.store(GetTickCount64(), std::memory_order_relaxed);
     if (r || !entity) return r;
     const uint64_t lo = entity[0], hi = entity[1];
     g_asked_lo.store(lo, std::memory_order_relaxed);
@@ -156,5 +158,6 @@ void song_hook_report(LogFn L)
 }
 
 unsigned long long song_hook_last_answer_ms() { return g_last_answer_ms.load(); }
+unsigned long long song_hook_last_call_ms() { return g_last_call_ms.load(); }
 
 } // namespace fm

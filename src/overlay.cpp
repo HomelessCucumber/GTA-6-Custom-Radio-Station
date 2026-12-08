@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -103,18 +104,18 @@ inline void blend(uint32_t& d, float r, float g, float b, float a)
     d = ob | og << 8 | orr << 16 | oa << 24;
 }
 
-// Anti-aliased capsule (rounded bar) from x0 to x1 on the line y = cy, radius rad.
-void capsule(Canvas& c, float x0, float x1, float cy, float rad, const uint8_t col[4])
+// Anti-aliased capsule (rounded bar) along the segment (ax,ay)-(bx,by), radius rad, faded by k.
+void capsule(Canvas& c, float ax, float ay, float bx, float by, float rad, const uint8_t col[4], float k = 1.f)
 {
-    if (x1 < x0) return;
-    const float r = col[0] / 255.f, g = col[1] / 255.f, b = col[2] / 255.f, a = col[3] / 255.f;
-    const int ya = std::max(0, (int)(cy - rad - 1)), yb = std::min(c.h - 1, (int)(cy + rad + 1));
-    const int xa = std::max(0, (int)(x0 - rad - 1)), xb = std::min(c.w - 1, (int)(x1 + rad + 1));
+    const float r = col[0] / 255.f, g = col[1] / 255.f, b = col[2] / 255.f, a = col[3] / 255.f * k;
+    const int ya = std::max(0, (int)(std::min(ay, by) - rad - 1)), yb = std::min(c.h - 1, (int)(std::max(ay, by) + rad + 1));
+    const int xa = std::max(0, (int)(std::min(ax, bx) - rad - 1)), xb = std::min(c.w - 1, (int)(std::max(ax, bx) + rad + 1));
+    const float dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
     for (int y = ya; y <= yb; ++y) {
         for (int x = xa; x <= xb; ++x) {
             const float fx = x + 0.5f, fy = y + 0.5f;
-            const float nx = std::clamp(fx, x0, x1);
-            const float d = std::hypot(fx - nx, fy - cy);
+            const float t = len2 > 0 ? std::clamp(((fx - ax) * dx + (fy - ay) * dy) / len2, 0.f, 1.f) : 0.f;
+            const float d = std::hypot(fx - (ax + t * dx), fy - (ay + t * dy));
             const float cov = std::clamp(rad + 0.5f - d, 0.f, 1.f);
             if (cov > 0) blend(c.px[y * c.w + x], r, g, b, a * cov);
         }
@@ -122,7 +123,7 @@ void capsule(Canvas& c, float x0, float x1, float cy, float rad, const uint8_t c
 }
 
 // Draws text through a grayscale mask (GDI can't write alpha): soft shadow, then white.
-void text(Canvas& c, HFONT font, const std::string& s, int x, int y, bool right_align)
+void text(Canvas& c, HFONT font, const std::string& s, int x, int y, int align, float fade = 1.f)
 {
     memset(c.mask, 0, (size_t)c.w * c.h * 4);
     HGDIOBJ of = SelectObject(c.mdc, font);
@@ -131,14 +132,14 @@ void text(Canvas& c, HFONT font, const std::string& s, int x, int y, bool right_
     SIZE sz{};
     GetTextExtentPoint32A(c.mdc, s.c_str(), (int)s.size(), &sz);
     const int tw = (int)sz.cx, th = (int)sz.cy;
-    const int tx = right_align ? x - tw : x;
+    const int tx = align == 1 ? x - tw : align == 2 ? x - tw / 2 : x;
     const int ty = y - th / 2;
     TextOutA(c.mdc, tx, ty, s.c_str(), (int)s.size());
     SelectObject(c.mdc, of);
     const int sh = std::max(1, th / 14);   // shadow offset
     for (int pass = 0; pass < 2; ++pass) {
         const int ox = pass == 0 ? sh : 0, oy = pass == 0 ? sh : 0;
-        const float v = pass == 0 ? 0.f : 1.f, k = pass == 0 ? 0.6f : 1.f;
+        const float v = pass == 0 ? 0.f : 1.f, k = (pass == 0 ? 0.6f : 1.f) * fade;
         for (int yy = std::max(0, ty); yy < std::min(c.h, ty + th); ++yy) {
             const int dy = yy + oy;
             if (dy < 0 || dy >= c.h) continue;
@@ -205,7 +206,14 @@ void run()
         RECT rc{};
         POINT org{0, 0};
         const bool have = game && GetClientRect(game, &rc) && ClientToScreen(game, &org) && rc.right > 0 && rc.bottom > 0;
-        const bool show = s.show && s.len_s > 0 && have && !IsIconic(game) && fg_pid == GetCurrentProcessId();
+        // Volume bar: fully visible for vol_hold_s after a change, then fades out over 0.5 s.
+        float vol_k = 0.f;
+        if (s.vol_ms) {
+            const float age = (GetTickCount64() - s.vol_ms) / 1000.f;
+            vol_k = age < s.vol_hold_s ? 1.f : std::max(0.f, 1.f - (age - s.vol_hold_s) / 0.5f);
+        }
+        const bool song = s.show && s.len_s > 0;
+        const bool show = (song || vol_k > 0) && have && !IsIconic(game) && fg_pid == GetCurrentProcessId();
         if (!show) {
             if (visible) { ShowWindow(wnd, SW_HIDE); visible = false; last_key.clear(); }
             continue;
@@ -220,26 +228,42 @@ void run()
                                ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Bahnschrift SemiBold Condensed");
             font_px = fpx;
         }
-        const int pad = fpx * 4;   // room for the times on both sides
-        const int ww = (int)std::ceil(bw) + pad * 2, wh = std::max((int)std::ceil(bh), fpx) + fpx;
-        const int wx = org.x + (int)std::floor(bx) - pad, wy = org.y + (int)std::lround(by + bh / 2) - wh / 2;
+        const float vh = std::max(40.f, s.vol_h * sh), vw = std::max(4.f, bh * 1.6f);
+        const float vgap = fpx * 0.9f;                       // song bar -> volume bar
+        const int pad = fpx * 4;                             // room for the times on both sides
+        const int top = fpx;                                 // room above the song bar
+        const int ww = (int)std::ceil(bw) + pad * 2;
+        const int wh = top + (int)std::ceil(bh + vgap + vh) + fpx * 2;
+        const int wx = org.x + (int)std::floor(bx) - pad, wy = org.y + (int)std::floor(by) - top;
 
         // Redraw only when something visible changed.
-        const double pos = std::clamp(s.pos_s, 0.0, s.len_s);
-        const int fill_px = (int)std::lround(bw * pos / s.len_s);
-        char key[160];
-        snprintf(key, sizeof key, "%d,%d,%d,%d,%d,%d,%d,%08x%08x", wx, wy, ww, wh, fill_px, (int)pos, (int)s.len_s,
-                 *reinterpret_cast<const uint32_t*>(s.fill), *reinterpret_cast<const uint32_t*>(s.back));
+        const double pos = song ? std::clamp(s.pos_s, 0.0, s.len_s) : 0.0;
+        const int fill_px = song ? (int)std::lround(bw * pos / s.len_s) : 0;
+        const int vol_a = (int)(vol_k * 32);
+        char key[200];
+        snprintf(key, sizeof key, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%08x%08x", wx, wy, ww, wh, song, fill_px, (int)pos,
+                 (int)s.len_s, s.vol, vol_a, *reinterpret_cast<const uint32_t*>(s.fill),
+                 *reinterpret_cast<const uint32_t*>(s.back));
         if (key != last_key) {
             last_key = key;
             canvas.resize(ww, wh);
             memset(canvas.px, 0, (size_t)ww * wh * 4);
-            const float x0 = (float)pad, cy = wh / 2.f, rad = bh / 2.f;
-            capsule(canvas, x0 + rad, x0 + bw - rad, cy, rad, s.back);
-            if (fill_px > 0) capsule(canvas, x0 + rad, x0 + std::max((float)fill_px, bh) - rad, cy, rad, s.fill);
-            const int gap = std::max(6, fpx / 2);
-            text(canvas, font, mmss(pos), (int)x0 - gap, (int)cy, true);
-            text(canvas, font, mmss(s.len_s), (int)(x0 + bw) + gap, (int)cy, false);
+            const float x0 = (float)pad, cy = top + bh / 2.f, rad = bh / 2.f;
+            if (song) {
+                capsule(canvas, x0 + rad, cy, x0 + bw - rad, cy, rad, s.back);
+                if (fill_px > 0) capsule(canvas, x0 + rad, cy, x0 + std::max((float)fill_px, bh) - rad, cy, rad, s.fill);
+                const int gap = std::max(6, fpx / 2);
+                text(canvas, font, mmss(pos), (int)x0 - gap, (int)cy, 1);
+                text(canvas, font, mmss(s.len_s), (int)(x0 + bw) + gap, (int)cy, 0);
+            }
+            if (vol_a > 0) {
+                const float k = vol_a / 32.f, vr = vw / 2.f;
+                const float vx = x0 + bw / 2.f, vtop = top + bh + vgap, vbot = vtop + vh;
+                capsule(canvas, vx, vtop + vr, vx, vbot - vr, vr, s.back, k);
+                const float fh = vh * std::clamp(s.vol, 0, 100) / 100.f;
+                if (fh > 0) capsule(canvas, vx, vbot - std::max(fh, vw) + vr, vx, vbot - vr, vr, s.fill, k);
+                text(canvas, font, std::to_string(s.vol), (int)vx, (int)(vbot + fpx * 0.9f), 2, k);
+            }
 
             POINT dst{wx, wy}, src{0, 0};
             SIZE size{ww, wh};

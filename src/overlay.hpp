@@ -13,6 +13,11 @@ struct OverlayState {
     float  text_size = 0.019f;     // time text height, fraction of the window height
     uint8_t fill[4] = {255, 140, 0, 255};     // RGBA, played part
     uint8_t back[4] = {255, 255, 255, 64};    // RGBA, rest of the bar
+    // Volume: a vertical bar under the song bar, shown for a few seconds after a change.
+    int    vol = 0;                // 0..100
+    unsigned long long vol_ms = 0; // GetTickCount64() of the last change (0 = never)
+    float  vol_hold_s = 2.0f;      // fully visible this long, then fades out
+    float  vol_h = 0.085f;         // bar height, fraction of the window height
 };
 
 void overlay_start(LogFn log);

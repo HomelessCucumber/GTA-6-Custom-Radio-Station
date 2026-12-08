@@ -14,5 +14,7 @@ void song_hook_set_vehicle(uint64_t lo, uint64_t hi);
 void song_hook_report(LogFn log);
 // GetTickCount64() of the last time the game was given Custom's song text (0 = never).
 unsigned long long song_hook_last_answer_ms();
+// GetTickCount64() of the last time the game asked for any station's song text (radio wheel open).
+unsigned long long song_hook_last_call_ms();
 
 } // namespace fm
