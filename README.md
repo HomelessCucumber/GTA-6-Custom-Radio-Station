@@ -90,6 +90,11 @@ game's own controls.
 Custom plays the music files in `plugins\gta6-custom-radio\music\` (MP3, FLAC, WAV, OGG).
 Sub-folders are scanned too. Restart the game after adding music, because the folder is read at startup.
 
+Song names come from the files' own tags (ID3 in MP3, Vorbis comments in FLAC and OGG, INFO or ID3
+in WAV) and show as **Artist - Title**. A file without tags shows its file name instead. The song
+playing on Custom is shown on the radio wheel under the station name, on the wheel's own title and
+artist lines like the game's stations (see `song_lines`), and written to `radio.log`.
+
 ---
 
 ## Settings (`plugins\gta6-custom-radio\radio.ini`)
@@ -109,6 +114,10 @@ with `;` are comments.
 | `pause_when_unfocused` | `1` | `1` = pause when you switch away from the game window. |
 | `mute_game_radio` | `1` | `1` = turn the car's own radio volume down while Custom plays. Not needed in `wheel` mode, since Custom has no songs of its own; set `0` if a car's radio ever stays quieter than usual. |
 | `silence_clone` | `1` | `1` = Custom has no game songs of its own, so only your music plays. Leave on. |
+| `song_lines` | `1` | `1` = show the song title and artist on the radio wheel's own song lines (the smaller text under the station name), like the game's stations. Needs `custom_text=1`. |
+| `show_song` | `1` | `1` = also put the song in Custom's name on the wheel, as `wheel_text` says. Needs `custom_text=1`. |
+| `wheel_text` | `"{station}"` | Custom's name on the wheel while a song plays. `{station}` = `station_name`, `{title}` and `{artist}` come from the file's tags, `{song}` = `Artist - Title`, `~n~` starts a new line. With `song_lines=0`, try `"{station} \| {song}"` or `"{station}~n~{title}~n~{artist}"`. |
+| `song_max_chars` | `40` | Longest title, artist or song on the wheel, in characters; longer names end in `...`. `0` = no limit. |
 | `custom_text` | `1` | `1` = Custom has its own name. `0` = safe mode: Custom shows a hidden station's name instead (use only if the game has trouble loading). |
 
 ### Keyboard
@@ -164,8 +173,9 @@ Values: buttons joined with `+`: `RB` `LB` `A` `B` `X` `Y` `UP` `DOWN` `LEFT` `R
 ## Technical notes
 
 - No game files are modified. The mod runs entirely in memory through VISE.
-- It hooks two game functions, the text lookup and the audio data lookup. Both hooks only answer for Custom's
-  own name and hand every other lookup straight back to the game.
+- It hooks four game functions: the text lookup, the audio data lookup, and the two functions the radio wheel
+  asks for a station's song and artist text. They only answer for Custom and hand every other request straight
+  back to the game.
 - Custom is a copy of a station in the mod's own memory, with its songs removed. The game's real stations
   aren't modified.
 - Built for GTA VI 1.0.2.1 only. If the game functions aren't where the mod expects, it turns those

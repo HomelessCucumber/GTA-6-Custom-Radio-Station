@@ -66,6 +66,8 @@ struct Source {
     unsigned channels = 0;
     unsigned rate = 0;
     std::string title;          // now-playing text (stream metadata or file name)
+    std::string song;           // title alone (tag title, or the file name)
+    std::string artist;         // artist tag; empty when unknown
     bool title_changed = false;
     // Returns frames written (interleaved s16). 0 = end of source / error.
     virtual size_t read(int16_t* out, size_t frames) = 0;
@@ -172,7 +174,15 @@ std::unique_ptr<Source> open_file(const std::wstring& path)
     std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
     const size_t dot = name.find_last_of(L'.');
     if (dot != std::wstring::npos) name.resize(dot);
-    s->title = narrow(name);
+    // Title / artist from the file's tags; the file name when it has none.
+    TrackTags tags;
+    if (FILE* tf = _wfopen(path.c_str(), L"rb")) {
+        read_tags(tf, tags);
+        fclose(tf);
+    }
+    s->title = format_track(tags, narrow(name));
+    s->song = tags.title.empty() ? narrow(name) : tags.title;
+    s->artist = tags.title.empty() ? std::string() : tags.artist;
     s->title_changed = true;
     return s;
 }
@@ -561,28 +571,38 @@ void RadioEngine::heartbeat() { hb_ms_ = GetTickCount64(); }
 
 void RadioEngine::seek_by(int ms) { seek_ms_ += ms; }
 
-NowPlaying RadioEngine::now_playing() const
-{
-    NowPlaying n;
-    {
-        std::lock_guard<std::mutex> lk(np_mu_);
-        n.title = np_title_;
-        n.artist = np_artist_;
-    }
-    n.song_id = np_id_.load();
-    if (const unsigned r = np_rate_.load()) {
-        // ~300 ms of audio is queued in the device ahead of what is heard.
-        n.pos_s = std::max(0.0, (double)np_pos_.load() / r - 0.3);
-        n.len_s = (double)np_len_.load() / r;
-    }
-    return n;
-}
 
 void RadioEngine::change_volume(int d) { volume_ = std::clamp(volume_.load() + d, 0, 100); }
 
 std::wstring RadioEngine::station_name(int i) const
 {
     return (i >= 0 && i < (int)stations_.size()) ? stations_[i].name : L"";
+}
+
+void RadioEngine::publish_title(const std::string& text, const std::string& song, const std::string& artist)
+{
+    std::lock_guard<std::mutex> lk(title_mx_);
+    if (text == np_.text && song == np_.title && artist == np_.artist) return;
+    // Streams only send one line ("Artist - Title" usually): it becomes the title.
+    np_.text = text;
+    np_.title = song.empty() ? text : song;
+    np_.artist = artist;
+    title_seq_++;
+}
+
+NowPlaying RadioEngine::now_playing() const
+{
+    NowPlaying n;
+    {
+        std::lock_guard<std::mutex> lk(title_mx_);
+        n = np_;
+    }
+    if (const unsigned r = np_rate_.load()) {
+        // ~300 ms of audio is queued in the device ahead of what is heard.
+        n.pos_s = std::max(0.0, (double)np_pos_.load() / r - 0.3);
+        n.len_s = (double)np_len_.load() / r;
+    }
+    return n;
 }
 
 void RadioEngine::worker()
@@ -647,17 +667,9 @@ void RadioEngine::worker()
                     const std::wstring& f = files_[order[order_pos++]];
                     src = open_file(f);
                     if (!src) { log_("custom-radio: skipped unreadable file %s", narrow(f).c_str()); continue; }
-                    std::string t, a;
-                    read_tags(f, t, a);
-                    {
-                        std::lock_guard<std::mutex> lk(np_mu_);
-                        np_title_ = t;
-                        np_artist_ = a;
-                    }
                     np_len_ = src->length();
                     np_rate_ = src->rate;
                     np_pos_ = 0;
-                    ++np_id_;
                 }
             } else {
                 src = open_stream(s.url, log_, &station_gen_, gen);
@@ -677,6 +689,7 @@ void RadioEngine::worker()
             cur_rate_ = src->rate;
             log_("custom-radio: [%s] %s", narrow(s.name).c_str(), src->title.c_str());
             src->title_changed = false;
+            publish_title(src->title, src->song, src->artist);
             if (!out.matches(src->channels, src->rate) && !out.open(src->channels, src->rate)) {
                 log_("custom-radio: could not open audio output (%u Hz, %u ch)", src->rate, src->channels);
                 src.reset();
@@ -719,6 +732,7 @@ void RadioEngine::worker()
         if (src->title_changed) {
             src->title_changed = false;
             log_("custom-radio: [%s] %s", narrow(stations_[src_station].name).c_str(), src->title.c_str());
+            publish_title(src->title, src->song, src->artist);
         }
         if (got > 0) { out.submit(got, volume_.load()); played += got; np_pos_ = played; }
         if (got < frames && station_gen_.load() == src_gen) {

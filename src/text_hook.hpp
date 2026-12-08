@@ -4,7 +4,6 @@
 
 #include <cstdint>
 #include <string>
-#include <vector>
 
 namespace fm {
 
@@ -18,17 +17,18 @@ bool text_hook_have_template();
 // Builds Custom's text object once a template has been seen. Returns true when Custom has a name.
 bool text_hook_build(LogFn log, const std::string& name);
 bool text_hook_ready();
-// Stop answering Custom's label (falls back to the game's normal lookup).
-void text_hook_disable();
-// Diagnostics: count text label lookups for a while, then log them with their text.
-void text_hook_trace_start();
-std::vector<uint32_t> text_hook_trace_stop(LogFn log, double seconds);
-long text_hook_custom_lookups();
-// Answer `label` with `text` (UTF-8; empty = stop answering). Needs text_hook_ready().
-bool text_hook_set_dynamic(uint32_t label, const std::string& text);
-// GetTickCount64() of the last time the game looked up a dynamic label (0 = never).
-unsigned long long text_hook_last_lookup_ms(uint32_t label);
+// Changes Custom's label text after text_hook_build succeeded (game thread). The game may keep
+// showing the old text until the radio wheel is opened again.
+bool text_hook_set(const std::string& text);
+// The radio wheel's song lines for Custom: sets the text of Custom's song title / artist labels
+// (game thread). An empty string means no label (the game then shows no line).
+bool text_hook_set_song(const std::string& title, const std::string& artist);
+// Custom's current song title (artist = false) or artist (artist = true) label, or 0 for none.
+// Safe from any thread.
+uint32_t text_hook_song_label(bool artist);
 // GetTickCount64() of the last frame the radio wheel was on screen (0 = never).
 unsigned long long text_hook_wheel_open_ms();
+// Stop answering Custom's label (falls back to the game's normal lookup).
+void text_hook_disable();
 
 } // namespace fm

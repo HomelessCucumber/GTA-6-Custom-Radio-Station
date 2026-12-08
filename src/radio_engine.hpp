@@ -22,9 +22,10 @@ struct Station {
 };
 
 struct NowPlaying {
-    std::string title, artist;   // UTF-8, empty when nothing is loaded
-    unsigned    song_id = 0;     // changes whenever a new song starts
-    double      pos_s = 0, len_s = 0;
+    std::string text;     // "Artist - Title" (or the title / file name / stream title alone)
+    std::string title;    // song title alone
+    std::string artist;   // empty when the file has no artist tag
+    double pos_s = 0, len_s = 0;   // position / length of the current song in seconds (0 = unknown)
 };
 
 class RadioEngine {
@@ -48,10 +49,19 @@ public:
     int          station_index() const { return station_.load(); }
     size_t       station_count() const { return stations_.size(); }
     std::wstring station_name(int i) const;
+
+    // Now playing, from the file's tags (or the file name / stream title).
+    // now_playing_seq() changes every time it changes, so callers can poll cheaply.
     NowPlaying   now_playing() const;
+    unsigned     now_playing_seq() const { return title_seq_.load(); }
 
 private:
     void worker();
+    void publish_title(const std::string& text, const std::string& song, const std::string& artist);
+
+    mutable std::mutex title_mx_;
+    NowPlaying np_;
+    std::atomic<unsigned> title_seq_{0};
 
     LogFn log_ = nullptr;
     std::vector<Station> stations_;
@@ -68,9 +78,6 @@ private:
     std::atomic<unsigned long long> hb_ms_{0};
     std::atomic<int>  track_cmd_{0};
     std::atomic<int>  seek_ms_{0};     // 0 = next file, 2 = previous file
-    mutable std::mutex np_mu_;
-    std::string np_title_, np_artist_;
-    std::atomic<unsigned> np_id_{0};
     std::atomic<unsigned long long> np_pos_{0}, np_len_{0};   // frames
     std::atomic<unsigned> np_rate_{0};
     bool is_stream(int i) const { return i >= 0 && i < (int)stations_.size() && !stations_[i].url.empty(); }
