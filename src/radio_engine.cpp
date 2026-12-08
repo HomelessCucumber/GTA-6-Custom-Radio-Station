@@ -571,7 +571,8 @@ NowPlaying RadioEngine::now_playing() const
     }
     n.song_id = np_id_.load();
     if (const unsigned r = np_rate_.load()) {
-        n.pos_s = (double)np_pos_.load() / r;
+        // ~300 ms of audio is queued in the device ahead of what is heard.
+        n.pos_s = std::max(0.0, (double)np_pos_.load() / r - 0.3);
         n.len_s = (double)np_len_.load() / r;
     }
     return n;

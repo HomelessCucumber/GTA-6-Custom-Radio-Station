@@ -63,6 +63,11 @@ vise.on_tick(function(dt: number)
     end
 end)
 
+local function mmss(t: number): string
+    t = math.max(0, math.floor(t))
+    return string.format("%d:%02d", t // 60, t % 60)
+end
+
 vise.ui.on_hud(function()
     if not bar.show or bar.len <= 0 or bar.sw <= 0 or bar.sh <= 0 then return end
     local x = bar.x * bar.sw
@@ -75,4 +80,13 @@ vise.ui.on_hud(function()
     if t > 0 then
         vise.ui.draw_rect(x, y, math.max(h, w * t), h, f[1], f[2], f[3], f[4], h / 2)
     end
+    -- Position on the left of the bar, song length on the right.
+    local left = mmss(math.min(bar.pos, bar.len))
+    local right = mmss(bar.len)
+    local lw, lh = vise.ui.measure_text(left)
+    local _, rh = vise.ui.measure_text(right)
+    local gap = math.max(8, bar.sh * 0.006)
+    local cy = y + h / 2
+    vise.ui.draw_text(x - gap - lw, cy - lh / 2, left, 1, 1, 1, 0.95)
+    vise.ui.draw_text(x + w + gap, cy - rh / 2, right, 1, 1, 1, 0.95)
 end)
