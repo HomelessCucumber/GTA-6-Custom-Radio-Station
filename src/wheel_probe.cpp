@@ -133,6 +133,46 @@ int station_asset_off(uintptr_t s, const Known& k, uint32_t* hash_out)
 
 } // namespace
 
+// Where does the current station keep the label hashes of its current song? Search the station
+// object and memory it points to (two levels) for each hash.
+void locate_station_hashes(LogFn L, const std::vector<uint32_t>& hashes)
+{
+    if (hashes.empty()) { L("locate: no busy labels to look for"); return; }
+    uint8_t* base = find_game_base();
+    if (!base) return;
+    const uintptr_t obj = (uintptr_t)rq((uintptr_t)base + kRadioPtrRva);
+    const uintptr_t st = obj ? (uintptr_t)rq(obj + 0xF60) : 0;
+    if (!st) { L("locate: no current station"); return; }
+    L("locate: searching station %llx for %zu label(s)", (unsigned long long)st, hashes.size());
+    int found = 0;
+    auto scan = [&](uintptr_t p, size_t n, const char* path) {
+        for (size_t o = 0; o + 4 <= n; o += 4) {
+            const uint32_t v = rd32(p + o);
+            for (uint32_t h : hashes)
+                if (v == h) { L("locate:   %08X at %s+0x%zX", h, path, o); ++found; }
+        }
+    };
+    scan(st, 0x700, "station");
+    for (size_t a = 0; a < 0x700; a += 8) {
+        const uintptr_t p1 = (uintptr_t)rq(st + a);
+        if (p1 < 0x10000 || p1 > 0x7FFFFFFFFFFFull || (p1 & 7) || (p1 >= st && p1 < st + 0x700)) continue;
+        uint8_t probe[8];
+        if (!rd(p1, probe, 8)) continue;
+        char path[64];
+        snprintf(path, sizeof path, "[station+0x%zX]", a);
+        scan(p1, 0x400, path);
+        for (size_t b = 0; b < 0x200; b += 8) {
+            const uintptr_t p2 = (uintptr_t)rq(p1 + b);
+            if (p2 < 0x10000 || p2 > 0x7FFFFFFFFFFFull || (p2 & 7)) continue;
+            if (!rd(p2, probe, 8)) continue;
+            char path2[96];
+            snprintf(path2, sizeof path2, "[[station+0x%zX]+0x%zX]", a, b);
+            scan(p2, 0x200, path2);
+        }
+    }
+    L("locate: %d hit(s)", found);
+}
+
 void run_wheel_probe(const ProbeInput& in, LogFn L)
 {
     L("probe: ===== radio wheel probe (read-only) =====");

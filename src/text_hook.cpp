@@ -20,6 +20,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 namespace fm {
 namespace {
@@ -148,7 +149,7 @@ void text_hook_trace_start()
     g_trace_on = true;
 }
 
-void text_hook_trace_stop(LogFn L, double seconds)
+std::vector<uint32_t> text_hook_trace_stop(LogFn L, double seconds)
 {
     g_trace_on = false;
     struct Row { uint32_t hash; long count; uintptr_t obj; };
@@ -170,6 +171,11 @@ void text_hook_trace_stop(LogFn L, double seconds)
         L("texttrace: %08X x%-5ld %s%s", rows[i].hash, rows[i].count, text,
           rows[i].hash == kCustomLabel ? "   <== Custom's name" : "");
     }
+    // Labels the wheel keeps asking for (per-frame text such as the current song's title/artist).
+    std::vector<uint32_t> busy;
+    for (int i = 0; i < n; ++i)
+        if (rows[i].count >= 15 && rows[i].hash != 0x6CE078BDu) busy.push_back(rows[i].hash);
+    return busy;
 }
 
 bool text_hook_have_template() { return g_template.load() != nullptr; }

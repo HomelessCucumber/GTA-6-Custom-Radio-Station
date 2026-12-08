@@ -456,6 +456,8 @@ WORD g_pad_now = 0;
 BYTE g_lt = 0, g_rt = 0;
 double g_scrub_timer = 0.0;
 double g_trace_timer = 0.0;
+bool g_radio_on_seen = false;          // _GET_ENTITY_RADIO_IS_ON has reported "on" at least once
+int g_radio_on_last = -1;
 
 void poll_pad()
 {
@@ -585,7 +587,7 @@ void VISE_CALL on_tick(void*, double dt)
     const bool custom_selected_prev = g_active || g_user_paused;
     if (g_trace_timer > 0.0) {
         g_trace_timer -= dt;
-        if (g_trace_timer <= 0.0) fm::text_hook_trace_stop(&logf, 8.0);
+        if (g_trace_timer <= 0.0) fm::locate_station_hashes(&logf, fm::text_hook_trace_stop(&logf, 8.0));
     }
 
     // Scrubbing (only while Custom is playing): hold the scrub button, then RT forward / LT back.
@@ -686,7 +688,16 @@ void VISE_CALL on_tick(void*, double dt)
                      h == fm::kCustomHash ? " = Custom" : "", fm::wheel_custom_is_current() ? 1 : 0);
                 g_last_station_hash = h;
             }
-            selected = h == fm::kCustomHash || g_custom_on;
+            // The car radio can be switched off with Custom still the tuned station: don't play then.
+            // (Trusted only after the native has reported "on" once, so a bad reading can't mute Custom.)
+            const bool on = inv.call<bool>(N::AUDIO::_GET_ENTITY_RADIO_IS_ON, veh);
+            if (on) g_radio_on_seen = true;
+            if ((int)on != g_radio_on_last) {
+                logf("custom-radio: car radio %s", on ? "on" : "off");
+                g_radio_on_last = on;
+            }
+            const bool radio_off = g_radio_on_seen && !on;
+            selected = (h == fm::kCustomHash && !radio_off) || g_custom_on;
             // Remember the player's choice (0 = radio still starting / off: ignored).
             if (h != 0 && !g_restore_pending && (h == fm::kCustomHash) != g_last_custom) {
                 g_last_custom = h == fm::kCustomHash;

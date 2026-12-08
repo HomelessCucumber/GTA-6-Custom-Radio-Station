@@ -20,5 +20,7 @@ uint8_t* find_game_base();
 
 // Read-only: logs where the PS5 radio-wheel fields live in the PC build.
 void run_wheel_probe(const ProbeInput& in, LogFn log);
+// Searches the current station (and what it points to) for the given label hashes.
+void locate_station_hashes(LogFn log, const std::vector<uint32_t>& hashes);
 
 } // namespace fm

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace fm {
 
@@ -21,7 +22,7 @@ bool text_hook_ready();
 void text_hook_disable();
 // Diagnostics: count text label lookups for a while, then log them with their text.
 void text_hook_trace_start();
-void text_hook_trace_stop(LogFn log, double seconds);
+std::vector<uint32_t> text_hook_trace_stop(LogFn log, double seconds);
 long text_hook_custom_lookups();
 
 } // namespace fm
