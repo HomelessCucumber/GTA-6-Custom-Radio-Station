@@ -180,8 +180,8 @@ Values: buttons joined with `+`: `RB` `LB` `A` `B` `X` `Y` `UP` `DOWN` `LEFT` `R
 ## Building from source
 
 The plugin is a VISE C++ plugin built with CMake and MSVC (Windows, x64). The GitHub Actions workflow in
-`.github/workflows/build.yml` builds it on every push and publishes a release with the zip when a
-`v*` tag is pushed.
+`.github/workflows/build.yml` builds it on every push. When `VERSION` changes on `main`, it publishes a release (`v` + VERSION)
+with the zip.
 
 To build locally (Visual Studio 2022, CMake 3.24+):
 
