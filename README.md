@@ -20,6 +20,14 @@ from GTA6-FM. The audio decoders (dr_mp3, dr_flac,
 dr_wav by David Reid, stb_vorbis by Sean Barrett) come with his project.
 It runs on **VISE** by letilav0: https://github.com/letilav0/VISE
 
+### Contributors
+
+| | Contribution |
+| :--- | :--- |
+| [mastersword64](https://github.com/mastersword64) | [GTA6-FM](https://github.com/mastersword64/GTA6-FM): the original PS5 mod this is built on |
+| [letilav0](https://github.com/letilav0) | [VISE](https://github.com/letilav0/VISE): the script extender and SDK the mod runs on |
+| [kunaiss](https://github.com/kunaiss) | GTA6 Custom Radio: the PC/VISE port |
+
 ---
 
 ## Requirements
