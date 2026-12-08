@@ -654,6 +654,14 @@ void set_vehicle_radio_volume(const vise::game::NativeInvoker& inv, const vise::
     }
 }
 
+void write_media_level(float v)
+{
+    uint8_t* base = fm::find_game_base();
+    if (!base) return;
+    __try { *reinterpret_cast<float*>(base + 0x759487C) = v; }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
 void announce()
 {
     const int i = g_engine.station_index();
@@ -965,6 +973,11 @@ void VISE_CALL on_tick(void*, double dt)
         set_vehicle_radio_volume(inv, g_muted_veh, g_game_vol / 100.0f);
         g_muted_veh = {};
         g_game_vol_applied = -1;
+    }
+    // Experiment: the game's Media volume level (a smoothed value the TV code reads at
+    // game+0x759487C). Hold it at the wheel volume to see whether the radio follows it.
+    if (g_game_vol >= 0 && g_game_vol != 100 && in_vehicle && !want_mute) {
+        write_media_level(g_game_vol / 100.0f);
     }
     // Game stations: keep the car radio at the player's volume (re-applied each second).
     if (!want_mute && in_vehicle && g_game_vol >= 0) {
