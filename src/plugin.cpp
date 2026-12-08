@@ -898,10 +898,10 @@ void VISE_CALL on_tick(void*, double dt)
         const fm::NowPlaying np = g_engine.now_playing();
         // Wheel on screen: it asks for Custom's song line every frame while it is open.
         const unsigned long long seen = fm::song_hook_last_answer_ms();
-        const bool show = g_cfg.song_bar && g_custom_live && seen && GetTickCount64() - seen < 150;
+        const bool show = g_cfg.song_bar && g_custom_live && seen && GetTickCount64() - seen < 350;
         // Radio wheel open (any station): D-pad up/down = volume of the station playing.
         const unsigned long long any = fm::song_hook_last_call_ms();
-        const bool wheel_open = in_vehicle && any && GetTickCount64() - any < 150;
+        const bool wheel_open = in_vehicle && any && GetTickCount64() - any < 350;
         // Not while a bumper is held: RB+A / RB+B are the song buttons.
         const WORD shoulders = XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER;
         auto held = [&](WORD c) {
