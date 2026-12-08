@@ -8,6 +8,8 @@ with its own name, so the game's real stations aren't changed.
 
 **[Download the latest release](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/releases/latest)**
 
+![The Custom station, named "My Playlist", on the radio wheel](docs/screenshot.png)
+
 ## Credits
 
 This mod is a PC/VISE port of **GTA6-FM** by **mastersword64**, originally a PS5 mod:
