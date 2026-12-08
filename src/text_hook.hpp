@@ -19,5 +19,9 @@ bool text_hook_build(LogFn log, const std::string& name);
 bool text_hook_ready();
 // Stop answering Custom's label (falls back to the game's normal lookup).
 void text_hook_disable();
+// Diagnostics: count text label lookups for a while, then log them with their text.
+void text_hook_trace_start();
+void text_hook_trace_stop(LogFn log, double seconds);
+long text_hook_custom_lookups();
 
 } // namespace fm

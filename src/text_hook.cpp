@@ -35,13 +35,37 @@ uint32_t g_template_label = 0;
 uint8_t* g_mem = nullptr;                 // fake object at +0, name at +0x400
 bool g_installed = false;
 
+// Diagnostics: which text labels are looked up (and how often) during a short window.
+constexpr int kTraceSlots = 8192;
+std::atomic<bool> g_trace_on{false};
+volatile LONG g_trace_hash[kTraceSlots];
+volatile LONG g_trace_count[kTraceSlots];
+void* volatile g_trace_obj[kTraceSlots];
+volatile LONG g_custom_lookups = 0;
+
+void trace_record(uint32_t hash, void* obj)
+{
+    uint32_t i = (hash * 2654435761u) & (kTraceSlots - 1);
+    for (int n = 0; n < 64; ++n, i = (i + 1) & (kTraceSlots - 1)) {
+        const LONG cur = g_trace_hash[i];
+        if (cur == (LONG)hash || (cur == 0 && InterlockedCompareExchange(&g_trace_hash[i], (LONG)hash, 0) == 0) ||
+            g_trace_hash[i] == (LONG)hash) {
+            InterlockedIncrement(&g_trace_count[i]);
+            if (obj && !g_trace_obj[i]) g_trace_obj[i] = obj;
+            return;
+        }
+    }
+}
+
 void* __fastcall detour(uint32_t dict, uint32_t hash)
 {
+    if (hash == kCustomLabel) InterlockedIncrement(&g_custom_lookups);
     if (hash == kCustomLabel) {
         if (void* f = g_fake.load()) return f;
     }
     void* r = g_orig(dict, hash);
     if (r && hash == g_template_label && !g_template.load()) g_template = r;
+    if (g_trace_on.load(std::memory_order_relaxed)) trace_record(hash, r);
     return r;
 }
 
@@ -114,6 +138,38 @@ bool text_hook_install(LogFn L, uint32_t template_label)
     g_installed = true;
     L("text: hooked dictionary lookup at game+%X; Custom label %08X", (unsigned)kDictLookupRva, kCustomLabel);
     return true;
+}
+
+long text_hook_custom_lookups() { return g_custom_lookups; }
+
+void text_hook_trace_start()
+{
+    for (int i = 0; i < kTraceSlots; ++i) { g_trace_hash[i] = 0; g_trace_count[i] = 0; g_trace_obj[i] = nullptr; }
+    g_trace_on = true;
+}
+
+void text_hook_trace_stop(LogFn L, double seconds)
+{
+    g_trace_on = false;
+    struct Row { uint32_t hash; long count; uintptr_t obj; };
+    static Row rows[kTraceSlots];
+    int n = 0;
+    for (int i = 0; i < kTraceSlots; ++i)
+        if (g_trace_hash[i]) rows[n++] = {(uint32_t)g_trace_hash[i], g_trace_count[i], (uintptr_t)g_trace_obj[i]};
+    // Most frequent first.
+    for (int a = 0; a < n; ++a)
+        for (int b = a + 1; b < n; ++b)
+            if (rows[b].count > rows[a].count) { Row t = rows[a]; rows[a] = rows[b]; rows[b] = t; }
+    L("texttrace: %d labels looked up in %.1f s", n, seconds);
+    for (int i = 0; i < n && i < 120; ++i) {
+        char text[96] = "(none)";
+        if (rows[i].obj) {
+            uint64_t sp = 0;
+            if (rd(rows[i].obj + 8, &sp, 8)) text_kind((uintptr_t)sp, text, sizeof text);
+        }
+        L("texttrace: %08X x%-5ld %s%s", rows[i].hash, rows[i].count, text,
+          rows[i].hash == kCustomLabel ? "   <== Custom's name" : "");
+    }
 }
 
 bool text_hook_have_template() { return g_template.load() != nullptr; }

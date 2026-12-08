@@ -149,7 +149,8 @@ const char kDefaultIni[] =
     "pad_vol_up=\n"
     "pad_vol_down=\n"
     "pad_shuffle=\n"
-    "; scrubbing: hold pad_scrub_hold, then RT = forward, LT = back (press fully to go 3x faster)\n"
+    "; scrubbing: hold pad_scrub_hold, then RT = forward, LT = back.\n"
+    "; half press = 1-second steps, full press = scrub_step_seconds steps\n"
     "pad_scrub_hold=LEFT\n"
     "scrub_step_seconds=5\n"
     "; keyboard scrubbing (held keys repeat), e.g. key_scrub_fwd=0x27 for the right arrow\n"
@@ -454,6 +455,7 @@ WORD g_pad_prev = 0;
 WORD g_pad_now = 0;
 BYTE g_lt = 0, g_rt = 0;
 double g_scrub_timer = 0.0;
+double g_trace_timer = 0.0;
 
 void poll_pad()
 {
@@ -581,18 +583,25 @@ void VISE_CALL on_tick(void*, double dt)
     if (k_next) { g_engine.next_station(); announce(); g_saved_station = g_engine.station_index(); save_state(); }
     if (k_prev) { g_engine.prev_station(); announce(); g_saved_station = g_engine.station_index(); save_state(); }
     const bool custom_selected_prev = g_active || g_user_paused;
+    if (g_trace_timer > 0.0) {
+        g_trace_timer -= dt;
+        if (g_trace_timer <= 0.0) fm::text_hook_trace_stop(&logf, 8.0);
+    }
+
     // Scrubbing (only while Custom is playing): hold the scrub button, then RT forward / LT back.
     {
-        int dir = 0, mult = 1;
+        // Half press = 1-second steps (precise), full press = scrub_step_seconds steps (fast).
+        int dir = 0, step = 1;
+        const int fast = std::max(1, g_cfg.scrub_step);
         const bool hold = g_cfg.pad_scrub_hold && (g_pad_now & g_cfg.pad_scrub_hold) == g_cfg.pad_scrub_hold;
-        if (hold && g_rt > 40) { dir = 1; mult = g_rt > 220 ? 3 : 1; }
-        else if (hold && g_lt > 40) { dir = -1; mult = g_lt > 220 ? 3 : 1; }
+        if (hold && g_rt > 30) { dir = 1; step = g_rt > 200 ? fast : 1; }
+        else if (hold && g_lt > 30) { dir = -1; step = g_lt > 200 ? fast : 1; }
         else if (focused && g_cfg.key_scrub_fwd && (GetAsyncKeyState(g_cfg.key_scrub_fwd) & 0x8000)) dir = 1;
         else if (focused && g_cfg.key_scrub_back && (GetAsyncKeyState(g_cfg.key_scrub_back) & 0x8000)) dir = -1;
         if (dir && g_active) {
             g_scrub_timer -= dt;
             if (g_scrub_timer <= 0.0) {
-                g_engine.seek_by(dir * mult * std::max(1, g_cfg.scrub_step) * 1000);
+                g_engine.seek_by(dir * step * 1000);
                 g_scrub_timer = 0.25;
             }
         } else {
@@ -612,6 +621,11 @@ void VISE_CALL on_tick(void*, double dt)
         for (int32_t i = 0; i < pi.unlocked && i < 128; ++i)
             pi.hashes.push_back(inv.call<uint32_t>(N::AUDIO::GET_RADIO_STATION_NAME, i));
         fm::run_wheel_probe(pi, &logf);
+        if (g_trace_timer <= 0.0) {
+            fm::text_hook_trace_start();
+            g_trace_timer = 8.0;
+            logf("texttrace: recording text lookups for 8 s - open the radio wheel now");
+        }
     }
     if (k_up) { g_engine.change_volume(5); logf("custom-radio: volume %d", g_engine.volume()); }
     if (k_down) { g_engine.change_volume(-5); logf("custom-radio: volume %d", g_engine.volume()); }
