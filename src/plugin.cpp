@@ -23,7 +23,7 @@
 #include "text_hook.hpp"
 #include "meta_hook.hpp"
 #include "song_hook.hpp"
-#include "hud_block.hpp"
+#include "overlay.hpp"
 
 #include <vise_game.hpp>
 
@@ -110,7 +110,7 @@ struct Config {
     int  key_scrub_fwd = 0, key_scrub_back = 0;
     int  key_shuffle = 0;
     bool song_bar = true;                             // progress bar (needs the .luau script)
-    float bar_x = 0.4477f, bar_y = 0.2550f, bar_w = 0.1046f, bar_h = 0.0035f;
+    float bar_x = 0.4490f, bar_y = 0.2800f, bar_w = 0.0940f, bar_h = 0.0042f, bar_text = 0.0190f;
     uint32_t bar_color = 0xFF8C00FF;                  // RRGGBBAA
 };
 
@@ -179,13 +179,15 @@ const char kDefaultIni[] =
     "key_scrub_back=\n"
     "key_shuffle=\n"
     ";\n"
-    "; orange progress bar under the song info while the wheel is open (needs\n"
-    "; scripts\\gta6-custom-radio-bar.luau). Position/size are fractions of the screen.\n"
+    "; progress bar under the song title/artist while the radio wheel is open, with the\n"
+    "; position on the left and the song length on the right. Position/size are fractions of\n"
+    "; the game window (0.5 = middle); bar_text = height of the times.\n"
     "song_bar=1\n"
-    "bar_x=0.4477\n"
-    "bar_y=0.2550\n"
-    "bar_width=0.1046\n"
-    "bar_height=0.0035\n"
+    "bar_x=0.4490\n"
+    "bar_y=0.2800\n"
+    "bar_width=0.0940\n"
+    "bar_height=0.0042\n"
+    "bar_text=0.0190\n"
     "; RRGGBB or RRGGBBAA\n"
     "bar_color=FF8C00\n";
 
@@ -372,6 +374,7 @@ Config load_config(const std::wstring& path)
         else if (k == "BAR_Y") c.bar_y = (float)atof(v.c_str());
         else if (k == "BAR_WIDTH") c.bar_w = (float)atof(v.c_str());
         else if (k == "BAR_HEIGHT") c.bar_h = (float)atof(v.c_str());
+        else if (k == "BAR_TEXT") c.bar_text = (float)atof(v.c_str());
         else if (k == "BAR_COLOR") {
             std::string h = v;
             if (!h.empty() && h[0] == '#') h.erase(0, 1);
@@ -505,21 +508,7 @@ BYTE g_lt = 0, g_rt = 0;
 double g_scrub_timer = 0.0;
 bool g_custom_live = false;            // in a vehicle, radio on, Custom tuned (last tick)
 int g_song_state = 0;                  // progress bar: 0 = not set up, 1 = running, 2 = unavailable
-fm::HudBlock* g_hud = nullptr;
-bool g_hud_show_last = false;
-HWND g_game_wnd = nullptr;
-
-BOOL CALLBACK find_game_window(HWND w, LPARAM out)
-{
-    DWORD pid = 0;
-    GetWindowThreadProcessId(w, &pid);
-    if (pid != GetCurrentProcessId() || !IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
-    RECT r{};
-    GetClientRect(w, &r);
-    if (r.right - r.left < 320) return TRUE;
-    *reinterpret_cast<HWND*>(out) = w;
-    return FALSE;
-}
+bool g_bar_show_last = false;
 int g_radio_on_last = -1;
 
 void poll_pad()
@@ -862,42 +851,33 @@ void VISE_CALL on_tick(void*, double dt)
 
     g_custom_live = selected && in_vehicle;
 
-    // Progress bar for the Custom song (drawn by scripts\gta6-custom-radio-bar.luau).
+    // Progress bar under the wheel's song lines (overlay window, see overlay.cpp).
     if (g_cfg.wheel_mode && g_cfg.song_bar && g_song_state == 0 && g_text_state == 2 && fm::text_hook_ready()) {
-        g_hud = fm::hud_block_create(&logf);
-        g_song_state = g_hud ? 1 : 2;
+        fm::overlay_start(&logf);
+        g_song_state = 1;
     }
     if (g_song_state == 1) {
         const fm::NowPlaying np = g_engine.now_playing();
-        if (g_hud) {
-            // Wheel on screen: its "Open" prompt is looked up every frame.
-            const unsigned long long seen = fm::text_hook_wheel_open_ms();
-            const bool show = g_custom_live && seen && GetTickCount64() - seen < 250;
-            if (show != g_hud_show_last) {
-                g_hud_show_last = show;
-                logf("hud: song bar %s (screen %ux%u)", show ? "shown" : "hidden", g_hud->screen_w, g_hud->screen_h);
-            }
-            if (!g_game_wnd || !IsWindow(g_game_wnd)) {
-                g_game_wnd = nullptr;
-                EnumWindows(find_game_window, reinterpret_cast<LPARAM>(&g_game_wnd));
-            }
-            RECT rc{};
-            if (g_game_wnd) GetClientRect(g_game_wnd, &rc);
-            g_hud->show = show ? 1 : 0;
-            g_hud->pos_s = (float)np.pos_s;
-            g_hud->len_s = (float)np.len_s;
-            g_hud->x = g_cfg.bar_x;
-            g_hud->y = g_cfg.bar_y;
-            g_hud->w = g_cfg.bar_w;
-            g_hud->h = g_cfg.bar_h;
-            g_hud->screen_w = (uint32_t)(rc.right - rc.left);
-            g_hud->screen_h = (uint32_t)(rc.bottom - rc.top);
-            const uint32_t c = g_cfg.bar_color;
-            g_hud->fill[0] = (uint8_t)(c >> 24); g_hud->fill[1] = (uint8_t)(c >> 16);
-            g_hud->fill[2] = (uint8_t)(c >> 8);  g_hud->fill[3] = (uint8_t)c;
-            g_hud->back[0] = g_hud->back[1] = g_hud->back[2] = 255; g_hud->back[3] = 60;
-            ++g_hud->seq;
+        // Wheel on screen: its "Open" prompt is looked up every frame.
+        const unsigned long long seen = fm::text_hook_wheel_open_ms();
+        const bool show = g_custom_live && seen && GetTickCount64() - seen < 250;
+        if (show != g_bar_show_last) {
+            g_bar_show_last = show;
+            logf("bar: %s", show ? "shown" : "hidden");
         }
+        fm::OverlayState o;
+        o.show = show;
+        o.pos_s = np.pos_s;
+        o.len_s = np.len_s;
+        o.x = g_cfg.bar_x;
+        o.y = g_cfg.bar_y;
+        o.w = g_cfg.bar_w;
+        o.h = g_cfg.bar_h;
+        o.text_size = g_cfg.bar_text;
+        const uint32_t c = g_cfg.bar_color;
+        o.fill[0] = (uint8_t)(c >> 24); o.fill[1] = (uint8_t)(c >> 16);
+        o.fill[2] = (uint8_t)(c >> 8);  o.fill[3] = (uint8_t)c;
+        fm::overlay_update(o);
     }
     const bool active = selected && in_vehicle && !g_user_paused && !g_game_paused &&
                         (focused || !g_cfg.pause_unfocused);
@@ -1026,6 +1006,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
         set_vehicle_radio_volume(inv, g_muted_veh, 1.0f);
         g_muted_veh = {};
     }
+    fm::overlay_stop();
     if (g_engine_started) g_engine.stop();
     g_engine_started = false;
     flush_log_to_host();

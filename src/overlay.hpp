@@ -1,0 +1,22 @@
+#pragma once
+
+#include "radio_engine.hpp"
+
+#include <cstdint>
+
+namespace fm {
+
+struct OverlayState {
+    bool   show = false;           // draw now (radio wheel open on the Custom song)
+    double pos_s = 0, len_s = 0;   // song position / length, seconds
+    float  x = 0, y = 0, w = 0, h = 0;   // bar rectangle, fractions of the game window
+    float  text_size = 0.019f;     // time text height, fraction of the window height
+    uint8_t fill[4] = {255, 140, 0, 255};     // RGBA, played part
+    uint8_t back[4] = {255, 255, 255, 64};    // RGBA, rest of the bar
+};
+
+void overlay_start(LogFn log);
+void overlay_stop();
+void overlay_update(const OverlayState& s);
+
+} // namespace fm
