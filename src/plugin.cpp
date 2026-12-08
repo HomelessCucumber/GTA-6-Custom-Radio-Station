@@ -24,6 +24,7 @@
 #include "meta_hook.hpp"
 #include "song_hook.hpp"
 #include "overlay.hpp"
+#include "vol_probe.hpp"
 
 #include <vise_game.hpp>
 
@@ -113,7 +114,7 @@ struct Config {
     float bar_x = 0.4490f, bar_y = 0.2800f, bar_w = 0.0940f, bar_h = 0.0042f, bar_text = 0.0190f;
     uint32_t bar_color = 0xFF8C00FF;                  // RRGGBBAA
     bool wheel_volume = true;                         // D-pad up/down on the open radio wheel = volume
-    WORD pad_wheel_vol_up = XINPUT_GAMEPAD_A, pad_wheel_vol_down = XINPUT_GAMEPAD_B;
+    WORD pad_wheel_vol_up = XINPUT_GAMEPAD_Y, pad_wheel_vol_down = XINPUT_GAMEPAD_B;
     int  volume_step = 5;
     int  game_radio_volume = 100;                     // game stations, 0..100
     float vol_bar_height = 0.085f;
@@ -197,11 +198,11 @@ const char kDefaultIni[] =
     "; RRGGBB or RRGGBBAA\n"
     "bar_color=FF8C00\n"
     ";\n"
-    "; volume on the radio wheel: while the wheel is open, A/B changes the volume of the\n"
+    "; volume on the radio wheel: while the wheel is open, Y/B changes the volume of the\n"
     "; station playing (Custom's own volume, or the game radio's). A vertical bar under the song\n"
     "; bar shows it for vol_bar_seconds, then fades.\n"
     "wheel_volume=1\n"
-    "pad_wheel_vol_up=A\n"
+    "pad_wheel_vol_up=Y\n"
     "pad_wheel_vol_down=B\n"
     "volume_step=5\n"
     "; game stations' volume, 0-100 (changed in game with the D-pad; this is the start value)\n"
@@ -754,7 +755,9 @@ void VISE_CALL on_tick(void*, double dt)
         for (int32_t i = 0; i < pi.unlocked && i < 128; ++i)
             pi.hashes.push_back(inv.call<uint32_t>(N::AUDIO::GET_RADIO_STATION_NAME, i));
         fm::run_wheel_probe(pi, &logf);
+        fm::vol_probe_arm(&logf);
     }
+    fm::vol_probe_tick(&logf, g_game_paused, dt);
     if (k_up) { g_engine.change_volume(5); logf("custom-radio: volume %d", g_engine.volume()); }
     if (k_down) { g_engine.change_volume(-5); logf("custom-radio: volume %d", g_engine.volume()); }
 
