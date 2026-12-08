@@ -21,6 +21,12 @@ struct Station {
     std::string  url;    // empty = local music station
 };
 
+struct NowPlaying {
+    std::string title, artist;   // UTF-8, empty when nothing is loaded
+    unsigned    song_id = 0;     // changes whenever a new song starts
+    double      pos_s = 0, len_s = 0;
+};
+
 class RadioEngine {
 public:
     void start(LogFn log, std::vector<Station> stations, std::vector<std::wstring> local_files,
@@ -42,6 +48,7 @@ public:
     int          station_index() const { return station_.load(); }
     size_t       station_count() const { return stations_.size(); }
     std::wstring station_name(int i) const;
+    NowPlaying   now_playing() const;
 
 private:
     void worker();
@@ -61,6 +68,11 @@ private:
     std::atomic<unsigned long long> hb_ms_{0};
     std::atomic<int>  track_cmd_{0};
     std::atomic<int>  seek_ms_{0};     // 0 = next file, 2 = previous file
+    mutable std::mutex np_mu_;
+    std::string np_title_, np_artist_;
+    std::atomic<unsigned> np_id_{0};
+    std::atomic<unsigned long long> np_pos_{0}, np_len_{0};   // frames
+    std::atomic<unsigned> np_rate_{0};
     bool is_stream(int i) const { return i >= 0 && i < (int)stations_.size() && !stations_[i].url.empty(); }
 };
 

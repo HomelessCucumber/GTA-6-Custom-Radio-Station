@@ -22,6 +22,8 @@
 #include "wheel_inject.hpp"
 #include "text_hook.hpp"
 #include "meta_hook.hpp"
+#include "song_hook.hpp"
+#include "hud_block.hpp"
 
 #include <vise_game.hpp>
 
@@ -103,6 +105,10 @@ struct Config {
     int  scrub_step = 5;                              // seconds per step
     int  key_scrub_fwd = 0, key_scrub_back = 0;
     int  key_shuffle = 0;
+    bool song_info = true;                            // title/artist on the radio wheel
+    bool song_bar = true;                             // progress bar (needs the .luau script)
+    float bar_x = 0.4477f, bar_y = 0.2550f, bar_w = 0.1046f, bar_h = 0.0035f;
+    uint32_t bar_color = 0xFF8C00FF;                  // RRGGBBAA
 };
 
 const char kDefaultIni[] =
@@ -156,7 +162,20 @@ const char kDefaultIni[] =
     "; keyboard scrubbing (held keys repeat), e.g. key_scrub_fwd=0x27 for the right arrow\n"
     "key_scrub_fwd=\n"
     "key_scrub_back=\n"
-    "key_shuffle=\n";
+    "key_shuffle=\n"
+    ";\n"
+    "; radio wheel: show the Custom song's title and artist (from the file's tags, else\n"
+    "; the file name \"Artist - Title.mp3\")\n"
+    "song_info=1\n"
+    "; orange progress bar under the song info while the wheel is open (needs\n"
+    "; scripts\\gta6-custom-radio-bar.luau). Position/size are fractions of the screen.\n"
+    "song_bar=1\n"
+    "bar_x=0.4477\n"
+    "bar_y=0.2550\n"
+    "bar_width=0.1046\n"
+    "bar_height=0.0035\n"
+    "; RRGGBB or RRGGBBAA\n"
+    "bar_color=FF8C00\n";
 
 std::string trim(std::string s)
 {
@@ -331,6 +350,19 @@ Config load_config(const std::wstring& path)
         else if (k == "KEY_SCRUB_FWD") c.key_scrub_fwd = parse_key(v);
         else if (k == "KEY_SCRUB_BACK") c.key_scrub_back = parse_key(v);
         else if (k == "KEY_SHUFFLE") c.key_shuffle = parse_key(v);
+        else if (k == "SONG_INFO") c.song_info = atoi(v.c_str()) != 0;
+        else if (k == "SONG_BAR") c.song_bar = atoi(v.c_str()) != 0;
+        else if (k == "BAR_X") c.bar_x = (float)atof(v.c_str());
+        else if (k == "BAR_Y") c.bar_y = (float)atof(v.c_str());
+        else if (k == "BAR_WIDTH") c.bar_w = (float)atof(v.c_str());
+        else if (k == "BAR_HEIGHT") c.bar_h = (float)atof(v.c_str());
+        else if (k == "BAR_COLOR") {
+            std::string h = v;
+            if (!h.empty() && h[0] == '#') h.erase(0, 1);
+            uint32_t col = (uint32_t)strtoul(h.c_str(), nullptr, 16);
+            if (h.size() <= 6) col = (col << 8) | 0xFF;
+            c.bar_color = col;
+        }
     });
     return c;
 }
@@ -457,6 +489,22 @@ BYTE g_lt = 0, g_rt = 0;
 double g_scrub_timer = 0.0;
 double g_trace_timer = 0.0;
 bool g_custom_live = false;            // in a vehicle, radio on, Custom tuned (last tick)
+int g_song_state = 0;                  // 0 = not set up, 1 = hooks in, 2 = unavailable
+unsigned g_song_shown = 0;             // engine song id the wheel text was last set for
+fm::HudBlock* g_hud = nullptr;
+HWND g_game_wnd = nullptr;
+
+BOOL CALLBACK find_game_window(HWND w, LPARAM out)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
+    RECT r{};
+    GetClientRect(w, &r);
+    if (r.right - r.left < 320) return TRUE;
+    *reinterpret_cast<HWND*>(out) = w;
+    return FALSE;
+}
 int g_radio_on_last = -1;
 
 void poll_pad()
@@ -588,7 +636,7 @@ void VISE_CALL on_tick(void*, double dt)
     const bool custom_selected_prev = g_custom_live;
     if (g_trace_timer > 0.0) {
         g_trace_timer -= dt;
-        if (g_trace_timer <= 0.0) fm::locate_station_hashes(&logf, fm::text_hook_trace_stop(&logf, 8.0));
+        if (g_trace_timer <= 0.0) (void)fm::text_hook_trace_stop(&logf, 8.0);
     }
 
     // Scrubbing (only while Custom is playing): hold the scrub button, then RT forward / LT back.
@@ -734,6 +782,50 @@ void VISE_CALL on_tick(void*, double dt)
     }
 
     g_custom_live = selected && in_vehicle;
+
+    // Radio wheel song line (title / artist) and the progress bar for the Custom song.
+    if (g_cfg.wheel_mode && g_cfg.song_info && g_song_state == 0 && g_text_state == 2 && fm::text_hook_ready()) {
+        g_song_state = fm::song_hook_install(&logf) ? 1 : 2;
+        if (g_song_state == 1 && g_cfg.song_bar) g_hud = fm::hud_block_create(&logf);
+    }
+    if (g_song_state == 1) {
+        fm::song_hook_set_custom_playing(g_custom_live);
+        const fm::NowPlaying np = g_engine.now_playing();
+        if (np.song_id != g_song_shown && np.song_id != 0) {
+            const std::string artist = np.artist.empty() ? std::string("Unknown Artist") : np.artist;
+            if (fm::text_hook_set_dynamic(fm::kSongTitleLabel, np.title) &&
+                fm::text_hook_set_dynamic(fm::kSongArtistLabel, artist)) {
+                g_song_shown = np.song_id;
+                logf("custom-radio: now playing \"%s\" by \"%s\" (%u:%02u)", np.title.c_str(), artist.c_str(),
+                     (unsigned)np.len_s / 60, (unsigned)np.len_s % 60);
+            }
+        }
+        if (g_hud) {
+            // The wheel asks for the song title every frame while it shows it.
+            const unsigned long long seen = fm::text_hook_last_lookup_ms(fm::kSongTitleLabel);
+            const bool show = g_custom_live && seen && GetTickCount64() - seen < 250;
+            if (!g_game_wnd || !IsWindow(g_game_wnd)) {
+                g_game_wnd = nullptr;
+                EnumWindows(find_game_window, reinterpret_cast<LPARAM>(&g_game_wnd));
+            }
+            RECT rc{};
+            if (g_game_wnd) GetClientRect(g_game_wnd, &rc);
+            g_hud->show = show ? 1 : 0;
+            g_hud->pos_s = (float)np.pos_s;
+            g_hud->len_s = (float)np.len_s;
+            g_hud->x = g_cfg.bar_x;
+            g_hud->y = g_cfg.bar_y;
+            g_hud->w = g_cfg.bar_w;
+            g_hud->h = g_cfg.bar_h;
+            g_hud->screen_w = (uint32_t)(rc.right - rc.left);
+            g_hud->screen_h = (uint32_t)(rc.bottom - rc.top);
+            const uint32_t c = g_cfg.bar_color;
+            g_hud->fill[0] = (uint8_t)(c >> 24); g_hud->fill[1] = (uint8_t)(c >> 16);
+            g_hud->fill[2] = (uint8_t)(c >> 8);  g_hud->fill[3] = (uint8_t)c;
+            g_hud->back[0] = g_hud->back[1] = g_hud->back[2] = 255; g_hud->back[3] = 60;
+            ++g_hud->seq;
+        }
+    }
     const bool active = selected && in_vehicle && !g_user_paused && !g_game_paused &&
                         (focused || !g_cfg.pause_unfocused);
     if (active != g_active) {

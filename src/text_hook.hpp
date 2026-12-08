@@ -24,5 +24,9 @@ void text_hook_disable();
 void text_hook_trace_start();
 std::vector<uint32_t> text_hook_trace_stop(LogFn log, double seconds);
 long text_hook_custom_lookups();
+// Answer `label` with `text` (UTF-8; empty = stop answering). Needs text_hook_ready().
+bool text_hook_set_dynamic(uint32_t label, const std::string& text);
+// GetTickCount64() of the last time the game looked up a dynamic label (0 = never).
+unsigned long long text_hook_last_lookup_ms(uint32_t label);
 
 } // namespace fm

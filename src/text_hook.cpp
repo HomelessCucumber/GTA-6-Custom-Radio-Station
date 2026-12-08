@@ -36,6 +36,18 @@ std::atomic<void*> g_fake{nullptr};       // our object for kCustomLabel
 uint32_t g_template_label = 0;
 uint8_t* g_mem = nullptr;                 // fake object at +0, name at +0x400
 bool g_installed = false;
+int g_kind = 0;                           // template text: 1 = UTF-8, 2 = UTF-16
+
+// Labels whose text changes at run time (the Custom song's title and artist).
+constexpr int kDynSlots = 4;
+struct DynSlot {
+    std::atomic<uint32_t> label{0};
+    std::atomic<void*> obj{nullptr};
+    std::atomic<unsigned long long> last_ms{0};
+    int next = 0;                         // which of the two buffers to write next
+};
+DynSlot g_dyn[kDynSlots];
+uint8_t* g_dyn_mem = nullptr;             // kDynSlots x 2 x 0x800: {object 0x10, text}
 
 // Diagnostics: which text labels are looked up (and how often) during a short window.
 constexpr int kTraceSlots = 8192;
@@ -82,6 +94,12 @@ void* __fastcall detour(uint32_t dict, uint32_t hash)
     if (hash == kCustomLabel) InterlockedIncrement(&g_custom_lookups);
     if (hash == kCustomLabel) {
         if (void* f = g_fake.load()) return f;
+    }
+    for (auto& d : g_dyn) {
+        if (d.label.load(std::memory_order_relaxed) == hash) {
+            d.last_ms.store(GetTickCount64(), std::memory_order_relaxed);
+            if (void* o = d.obj.load()) return o;
+        }
     }
     void* r = g_orig(dict, hash);
     if (r && hash == g_template_label && !g_template.load()) g_template = r;
@@ -250,9 +268,50 @@ bool text_hook_build(LogFn L, const std::string& name)
     }
     const uint64_t sp = (uint64_t)(uintptr_t)str;
     memcpy(fake + field, &sp, 8);
+    g_kind = kind;
     g_fake = fake;
     L("text: Custom label %08X now reads \"%s\"", kCustomLabel, name.c_str());
     return true;
+}
+
+bool text_hook_set_dynamic(uint32_t label, const std::string& text)
+{
+    if (!g_kind || !g_fake.load()) return false;
+    if (!g_dyn_mem) {
+        g_dyn_mem = static_cast<uint8_t*>(VirtualAlloc(nullptr, kDynSlots * 2 * 0x800, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        if (!g_dyn_mem) return false;
+    }
+    int slot = -1;
+    for (int i = 0; i < kDynSlots && slot < 0; ++i)
+        if (g_dyn[i].label.load() == label) slot = i;
+    for (int i = 0; i < kDynSlots && slot < 0; ++i)
+        if (g_dyn[i].label.load() == 0) { slot = i; g_dyn[i].label = label; }
+    if (slot < 0) return false;
+    DynSlot& d = g_dyn[slot];
+    if (text.empty()) { d.obj = nullptr; return true; }
+
+    // Write the buffer the game is NOT reading, then switch to it.
+    uint8_t* o = g_dyn_mem + (slot * 2 + d.next) * 0x800;
+    d.next ^= 1;
+    uint8_t* str = o + 0x10;
+    memset(o, 0, 0x800);
+    memcpy(o, g_fake.load(), 8);   // the template's vtable
+    if (g_kind == 1) {
+        strncpy(reinterpret_cast<char*>(str), text.c_str(), 0x7EF);
+    } else if (MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, reinterpret_cast<wchar_t*>(str), 0x3F7) <= 0) {
+        return false;
+    }
+    const uint64_t sp = (uint64_t)(uintptr_t)str;
+    memcpy(o + 8, &sp, 8);
+    d.obj = o;
+    return true;
+}
+
+unsigned long long text_hook_last_lookup_ms(uint32_t label)
+{
+    for (auto& d : g_dyn)
+        if (d.label.load() == label) return d.last_ms.load();
+    return 0;
 }
 
 } // namespace fm

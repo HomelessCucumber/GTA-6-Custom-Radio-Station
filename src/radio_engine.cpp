@@ -6,6 +6,7 @@
 // Streams use WinHTTP, so both http:// and https:// station URLs work.
 
 #include "radio_engine.hpp"
+#include "tags.hpp"
 
 #include <windows.h>
 #include <mmsystem.h>
@@ -560,6 +561,22 @@ void RadioEngine::heartbeat() { hb_ms_ = GetTickCount64(); }
 
 void RadioEngine::seek_by(int ms) { seek_ms_ += ms; }
 
+NowPlaying RadioEngine::now_playing() const
+{
+    NowPlaying n;
+    {
+        std::lock_guard<std::mutex> lk(np_mu_);
+        n.title = np_title_;
+        n.artist = np_artist_;
+    }
+    n.song_id = np_id_.load();
+    if (const unsigned r = np_rate_.load()) {
+        n.pos_s = (double)np_pos_.load() / r;
+        n.len_s = (double)np_len_.load() / r;
+    }
+    return n;
+}
+
 void RadioEngine::change_volume(int d) { volume_ = std::clamp(volume_.load() + d, 0, 100); }
 
 std::wstring RadioEngine::station_name(int i) const
@@ -628,7 +645,18 @@ void RadioEngine::worker()
                     cur_pos = order_pos;
                     const std::wstring& f = files_[order[order_pos++]];
                     src = open_file(f);
-                    if (!src) log_("custom-radio: skipped unreadable file %s", narrow(f).c_str());
+                    if (!src) { log_("custom-radio: skipped unreadable file %s", narrow(f).c_str()); continue; }
+                    std::string t, a;
+                    read_tags(f, t, a);
+                    {
+                        std::lock_guard<std::mutex> lk(np_mu_);
+                        np_title_ = t;
+                        np_artist_ = a;
+                    }
+                    np_len_ = src->length();
+                    np_rate_ = src->rate;
+                    np_pos_ = 0;
+                    ++np_id_;
                 }
             } else {
                 src = open_stream(s.url, log_, &station_gen_, gen);
@@ -671,6 +699,7 @@ void RadioEngine::worker()
             if (src->seek((uint64_t)target)) {
                 out.flush();
                 played = (uint64_t)target;
+                np_pos_ = played;
                 const unsigned pos = (unsigned)(played / src->rate), tot = (unsigned)(len / src->rate);
                 log_("custom-radio: %s to %u:%02u / %u:%02u", ms > 0 ? "forward" : "back", pos / 60, pos % 60, tot / 60,
                      tot % 60);
@@ -690,7 +719,7 @@ void RadioEngine::worker()
             src->title_changed = false;
             log_("custom-radio: [%s] %s", narrow(stations_[src_station].name).c_str(), src->title.c_str());
         }
-        if (got > 0) { out.submit(got, volume_.load()); played += got; }
+        if (got > 0) { out.submit(got, volume_.load()); played += got; np_pos_ = played; }
         if (got < frames && station_gen_.load() == src_gen) {
             // Track finished (local) or stream dropped: open the next one.
             if (!stations_[src_station].url.empty()) {
