@@ -113,7 +113,7 @@ struct Config {
     float bar_x = 0.4490f, bar_y = 0.2800f, bar_w = 0.0940f, bar_h = 0.0042f, bar_text = 0.0190f;
     uint32_t bar_color = 0xFF8C00FF;                  // RRGGBBAA
     bool wheel_volume = true;                         // D-pad up/down on the open radio wheel = volume
-    WORD pad_wheel_vol_up = XINPUT_GAMEPAD_DPAD_UP, pad_wheel_vol_down = XINPUT_GAMEPAD_DPAD_DOWN;
+    WORD pad_wheel_vol_up = XINPUT_GAMEPAD_A, pad_wheel_vol_down = XINPUT_GAMEPAD_B;
     int  volume_step = 5;
     int  game_radio_volume = 100;                     // game stations, 0..100
     float vol_bar_height = 0.085f;
@@ -197,12 +197,12 @@ const char kDefaultIni[] =
     "; RRGGBB or RRGGBBAA\n"
     "bar_color=FF8C00\n"
     ";\n"
-    "; volume on the radio wheel: while the wheel is open, D-pad up/down changes the volume of the\n"
+    "; volume on the radio wheel: while the wheel is open, A/B changes the volume of the\n"
     "; station playing (Custom's own volume, or the game radio's). A vertical bar under the song\n"
     "; bar shows it for vol_bar_seconds, then fades.\n"
     "wheel_volume=1\n"
-    "pad_wheel_vol_up=UP\n"
-    "pad_wheel_vol_down=DOWN\n"
+    "pad_wheel_vol_up=A\n"
+    "pad_wheel_vol_down=B\n"
     "volume_step=5\n"
     "; game stations' volume, 0-100 (changed in game with the D-pad; this is the start value)\n"
     "game_radio_volume=100\n"
@@ -642,7 +642,9 @@ bool same(const vise::NativeHandle& a, const vise::NativeHandle& b) { return a.l
 void set_vehicle_radio_volume(const vise::game::NativeInvoker& inv, const vise::NativeHandle& veh, float v)
 {
     if (!veh.valid()) return;
-    const auto r = inv.try_call<bool>(N::AUDIO::_SET_ENTITY_RADIO_VOLUME, veh, v, true);
+    // 3rd argument false: the override is owned like a script's (true used a global owner id
+    // and had no audible effect on the game stations).
+    const auto r = inv.try_call<bool>(N::AUDIO::_SET_ENTITY_RADIO_VOLUME, veh, v, false);
     static float last = -1.f;
     if (!g_logged_mute_result || v != last) {
         last = v;
@@ -896,14 +898,18 @@ void VISE_CALL on_tick(void*, double dt)
         const fm::NowPlaying np = g_engine.now_playing();
         // Wheel on screen: it asks for Custom's song line every frame while it is open.
         const unsigned long long seen = fm::song_hook_last_answer_ms();
-        const bool show = g_cfg.song_bar && g_custom_live && seen && GetTickCount64() - seen < 300;
+        const bool show = g_cfg.song_bar && g_custom_live && seen && GetTickCount64() - seen < 150;
         // Radio wheel open (any station): D-pad up/down = volume of the station playing.
         const unsigned long long any = fm::song_hook_last_call_ms();
-        const bool wheel_open = in_vehicle && any && GetTickCount64() - any < 300;
-        const bool up = g_cfg.wheel_volume && wheel_open && g_cfg.pad_wheel_vol_up &&
-                        (g_pad_now & g_cfg.pad_wheel_vol_up) == g_cfg.pad_wheel_vol_up;
-        const bool down = g_cfg.wheel_volume && wheel_open && g_cfg.pad_wheel_vol_down &&
-                          (g_pad_now & g_cfg.pad_wheel_vol_down) == g_cfg.pad_wheel_vol_down;
+        const bool wheel_open = in_vehicle && any && GetTickCount64() - any < 150;
+        // Not while a bumper is held: RB+A / RB+B are the song buttons.
+        const WORD shoulders = XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER;
+        auto held = [&](WORD c) {
+            return c && (g_pad_now & c) == c && (g_pad_now & shoulders & ~c) == 0;
+        };
+        const bool up = g_cfg.wheel_volume && wheel_open && held(g_cfg.pad_wheel_vol_up);
+        const bool down = g_cfg.wheel_volume && wheel_open && held(g_cfg.pad_wheel_vol_down);
+        if (!wheel_open) g_vol_ms = 0;   // the volume bar goes with the wheel
         const int dir = up == down ? 0 : (up ? 1 : -1);
         bool step_now = false;
         if (dir != g_vol_dir) { g_vol_dir = dir; step_now = dir != 0; g_vol_repeat = 0.45; }
