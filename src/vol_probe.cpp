@@ -5,6 +5,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <map>
+#include <string>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -38,14 +40,31 @@ void snap(std::vector<std::vector<uint8_t>>& out)
 
 bool settingish(float f) { return std::isfinite(f) && f >= 0.f && f <= 100.f; }
 
-std::vector<uint64_t> g_prev;   // candidates from the previous run: (region << 40) | offset
+// Candidates kept across runs: key = (region << 40) | offset, value = the values seen
+// (old value before the first run, then the new value after each run).
+std::map<uint64_t, std::vector<uint32_t>> g_hist;
 int g_run = 0;
+
+std::string fmt_vals(const std::vector<uint32_t>& v)
+{
+    std::string f, i;
+    char b[32];
+    for (size_t k = 0; k < v.size(); ++k) {
+        float x;
+        memcpy(&x, &v[k], 4);
+        snprintf(b, sizeof b, "%s%.3f", k ? " > " : "", x);
+        f += b;
+        snprintf(b, sizeof b, "%s%u", k ? " > " : "", v[k]);
+        i += b;
+    }
+    return "float " + f + "   int " + i;
+}
 
 void report(LogFn L)
 {
     std::vector<std::vector<uint8_t>> c;
     snap(c);
-    std::vector<uint64_t> cand;
+    std::map<uint64_t, std::vector<uint32_t>> next;
     for (size_t r = 0; r < g_regions.size(); ++r) {
         const auto &A = g_a[r], &B = g_b[r], &C = c[r];
         for (size_t off = 0; off + 4 <= A.size(); off += 4) {
@@ -56,30 +75,33 @@ void report(LogFn L)
             memcpy(&fa, &a, 4); memcpy(&fb, &b, 4);
             const bool fl = settingish(fa) && settingish(fb) && std::fabs(fa - fb) >= 0.01f;
             const bool in = a <= 100 && b <= 100;
-            if (fl || in) cand.push_back((uint64_t)r << 40 | off);
+            if (!fl && !in) continue;
+            const uint64_t k = (uint64_t)r << 40 | off;
+            if (g_run == 0) {
+                next[k] = {a, b};
+            } else {
+                // Only keep it if it did not move between runs: its old value is the last run's new value.
+                auto it = g_hist.find(k);
+                if (it != g_hist.end() && it->second.back() == a) {
+                    auto v = it->second;
+                    v.push_back(b);
+                    next[k] = v;
+                }
+            }
         }
     }
     ++g_run;
-    // Keep only what also changed in the previous run (the same setting changed twice).
-    std::vector<uint64_t> both;
-    if (!g_prev.empty())
-        for (uint64_t k : cand)
-            if (std::binary_search(g_prev.begin(), g_prev.end(), k)) both.push_back(k);
-    const std::vector<uint64_t>& show = g_prev.empty() ? cand : both;
-    L("volprobe: run %d: %zu changed; %s %zu", g_run, cand.size(),
-      g_prev.empty() ? "showing the first" : "changed in BOTH runs:", show.size());
-    int shown = 0;
-    for (uint64_t k : show) {
-        if (++shown > 150) break;
-        const size_t r = (size_t)(k >> 40), off = (size_t)(k & 0xFFFFFFFFFFull);
-        uint32_t a, b;
-        memcpy(&a, &g_a[r][off], 4); memcpy(&b, &g_b[r][off], 4);
-        float fa, fb;
-        memcpy(&fa, &a, 4); memcpy(&fb, &b, 4);
-        L("volprobe: %s+%06zX  float %.4f -> %.4f   int %u -> %u", g_regions[r].name, off, fa, fb, a, b);
+    g_hist.swap(next);
+    L("volprobe: run %d: %zu value(s) followed every change%s", g_run, g_hist.size(),
+      g_run == 1 ? " (do at least 2 more runs)" : "");
+    if (g_run >= 2) {
+        int shown = 0;
+        for (const auto& [k, v] : g_hist) {
+            if (++shown > 150) break;
+            L("volprobe: %s+%06llX  %s", g_regions[(size_t)(k >> 40)].name, (unsigned long long)(k & 0xFFFFFFFFFFull),
+              fmt_vals(v).c_str());
+        }
     }
-    g_prev = g_prev.empty() ? cand : both;
-    std::sort(g_prev.begin(), g_prev.end());
     g_a.clear(); g_b.clear();
     g_a.shrink_to_fit(); g_b.shrink_to_fit();
 }
