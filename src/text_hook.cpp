@@ -43,10 +43,12 @@ std::atomic<bool> g_trace_on{false};
 volatile LONG g_trace_hash[kTraceSlots];
 volatile LONG g_trace_count[kTraceSlots];
 void* volatile g_trace_obj[kTraceSlots];
-constexpr int kStackCells = 48;
-uint64_t g_trace_stack[kTraceSlots][8];   // game-code return addresses seen on the 10th lookup
+constexpr int kStackCells = 768;
+uint64_t g_trace_stack[kTraceSlots][16];   // game-code return addresses seen on the 10th lookup
 uintptr_t g_game_lo = 0;
 volatile LONG g_custom_lookups = 0;
+
+bool rd(uintptr_t a, void* out, size_t n);
 
 void trace_record(uint32_t hash, void* obj, void** sp)
 {
@@ -57,10 +59,16 @@ void trace_record(uint32_t hash, void* obj, void** sp)
             g_trace_hash[i] == (LONG)hash) {
             if (InterlockedIncrement(&g_trace_count[i]) == 10 && g_game_lo) {
                 // Busy label: remember which game code asked for it (return addresses on the stack).
+                // Keep only addresses inside the game's code section (.text ends at 0x5F40966), no repeats.
                 int k = 0;
-                for (int c = 0; c < kStackCells && k < 8; ++c) {
-                    const uint64_t v = (uint64_t)(uintptr_t)sp[c];
-                    if (v >= g_game_lo && v < g_game_lo + 0x10000000ull) g_trace_stack[i][k++] = v - g_game_lo;
+                for (int c = 0; c < kStackCells && k < 16; ++c) {
+                    uint64_t v = 0;
+                    if (!rd((uintptr_t)(sp + c), &v, 8)) break;
+                    if (v < g_game_lo + 0x1000 || v >= g_game_lo + 0x5F40966ull) continue;
+                    const uint64_t rva = v - g_game_lo;
+                    bool dup = false;
+                    for (int d = 0; d < k; ++d) dup |= g_trace_stack[i][d] == rva;
+                    if (!dup) g_trace_stack[i][k++] = rva;
                 }
             }
             if (obj && !g_trace_obj[i]) g_trace_obj[i] = obj;
@@ -188,9 +196,11 @@ std::vector<uint32_t> text_hook_trace_stop(LogFn L, double seconds)
           rows[i].hash == kCustomLabel ? "   <== Custom's name" : "");
         if (rows[i].count >= 10) {
             const uint64_t* st = g_trace_stack[rows[i].slot];
-            L("texttrace:     callers: %llX %llX %llX %llX %llX %llX %llX %llX", (unsigned long long)st[0],
-              (unsigned long long)st[1], (unsigned long long)st[2], (unsigned long long)st[3], (unsigned long long)st[4],
-              (unsigned long long)st[5], (unsigned long long)st[6], (unsigned long long)st[7]);
+            char line[256];
+            int p = 0;
+            for (int k = 0; k < 16 && st[k]; ++k) p += snprintf(line + p, sizeof line - p, " %llX", (unsigned long long)st[k]);
+            line[p] = 0;
+            L("texttrace:     callers:%s", line);
         }
     }
     // Labels the wheel keeps asking for (per-frame text such as the current song's title/artist).

@@ -153,6 +153,42 @@ void locate_station_hashes(LogFn L, const std::vector<uint32_t>& hashes)
         }
     };
     scan(st, 0x700, "station");
+    // The station's track list (count +0x14, array pointer +0x18): dump each track and its metadata (+0x2F8).
+    {
+        const uint32_t cnt = rd32(st + 0x14);
+        const uintptr_t arr = (uintptr_t)rq(st + 0x18);
+        L("locate: track list count %u at %llx", cnt, (unsigned long long)arr);
+        for (uint32_t t = 0; t < cnt && t < 8; ++t) {
+            const uintptr_t tr = (uintptr_t)rq(arr + 8ull * t);
+            if (!tr) continue;
+            const uintptr_t md = (uintptr_t)rq(tr + 0x2F8);
+            L("locate:   track[%u] %llx  +0x50=%04X +0x54=%u +0x62=%u +0x90=%u  meta(+0x2F8)=%llx sound=%08X", t,
+              (unsigned long long)tr, (unsigned)(rd32(tr + 0x50) & 0xFFFF), rd32(tr + 0x54), rd32(tr + 0x62) & 0xFF,
+              rd32(tr + 0x90), (unsigned long long)md, md ? rd32(md + 8) : 0);
+            char path[64];
+            snprintf(path, sizeof path, "track[%u]", t);
+            scan(tr, 0x400, path);
+            if (md) {
+                snprintf(path, sizeof path, "track[%u].meta", t);
+                scan(md, 0x400, path);
+                for (size_t b = 0; b < 0x100; b += 8) {
+                    const uintptr_t p2 = (uintptr_t)rq(md + b);
+                    if (p2 < 0x10000 || p2 > 0x7FFFFFFFFFFFull || (p2 & 7)) continue;
+                    char path2[80];
+                    snprintf(path2, sizeof path2, "[track[%u].meta+0x%zX]", t, b);
+                    scan(p2, 0x200, path2);
+                }
+                for (size_t o = 0; o < 0x60; o += 0x20) {
+                    uint8_t b[32] = {};
+                    rd(md + o, b, 32);
+                    L("locate:     meta +%02zX: %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x "
+                      "%02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x", o,
+                      b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7],b[8],b[9],b[10],b[11],b[12],b[13],b[14],b[15],
+                      b[16],b[17],b[18],b[19],b[20],b[21],b[22],b[23],b[24],b[25],b[26],b[27],b[28],b[29],b[30],b[31]);
+                }
+            }
+        }
+    }
     for (size_t a = 0; a < 0x700; a += 8) {
         const uintptr_t p1 = (uintptr_t)rq(st + a);
         if (p1 < 0x10000 || p1 > 0x7FFFFFFFFFFFull || (p1 & 7) || (p1 >= st && p1 < st + 0x700)) continue;
