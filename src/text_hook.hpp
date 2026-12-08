@@ -17,6 +17,15 @@ bool text_hook_have_template();
 // Builds Custom's text object once a template has been seen. Returns true when Custom has a name.
 bool text_hook_build(LogFn log, const std::string& name);
 bool text_hook_ready();
+// Changes Custom's label text after text_hook_build succeeded (game thread). The game may keep
+// showing the old text until the radio wheel is opened again.
+bool text_hook_set(const std::string& text);
+// The radio wheel's song lines for Custom: sets the text of Custom's song title / artist labels
+// (game thread). An empty string means no label (the game then shows no line).
+bool text_hook_set_song(const std::string& title, const std::string& artist);
+// Custom's current song title (artist = false) or artist (artist = true) label, or 0 for none.
+// Safe from any thread.
+uint32_t text_hook_song_label(bool artist);
 // Stop answering Custom's label (falls back to the game's normal lookup).
 void text_hook_disable();
 

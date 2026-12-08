@@ -22,6 +22,7 @@
 #include "wheel_inject.hpp"
 #include "text_hook.hpp"
 #include "meta_hook.hpp"
+#include "song_hook.hpp"
 
 #include <vise_game.hpp>
 
@@ -87,6 +88,10 @@ struct Config {
     int  volume = 35;
     int  start_station = 0;
     bool pause_unfocused = true;
+    bool show_song = true;               // put the song playing on Custom in its wheel label
+    bool song_lines = true;              // the wheel's own song title / artist lines for Custom
+    std::string wheel_text = "{station}";   // Custom's wheel label while a song plays
+    int  song_max_chars = 40;            // longest title / artist / song text on the wheel (0 = no limit)
     int  key_toggle = VK_F8, key_pause = VK_PAUSE, key_next = 0, key_prev = 0;
     int  key_next_track = VK_END, key_prev_track = VK_HOME, key_probe = VK_F7;
     int  key_vol_up = VK_OEM_6, key_vol_down = VK_OEM_4;
@@ -122,6 +127,18 @@ const char kDefaultIni[] =
     "shuffle=1\n"
     "volume=35\n"
     "pause_when_unfocused=1\n"
+    "; wheel mode: 1 = show the song title and artist on the radio wheel's own song lines\n"
+    "; (the smaller text under the station name), like the game's stations. Needs custom_text=1.\n"
+    "song_lines=1\n"
+    "; wheel mode: 1 = also put the song in Custom's name on the wheel (see wheel_text).\n"
+    "; Needs custom_text=1.\n"
+    "show_song=1\n"
+    "; Custom's name on the wheel while a song plays. {station} = station_name,\n"
+    "; {title} / {artist} = from the file's tags, {song} = Artist - Title. ~n~ = new line.\n"
+    "; With song_lines=0, try wheel_text=\"{station} | {song}\" or \"{station}~n~{title}~n~{artist}\"\n"
+    "wheel_text=\"{station}\"\n"
+    "; longest title / artist / song on the wheel, in characters (0 = no limit)\n"
+    "song_max_chars=40\n"
     ";\n"
     "; Keyboard: F1-F12, PGUP, PGDN, HOME, END, INSERT, DELETE, PAUSE, NUMPLUS, NUMMINUS,\n"
     "; a letter/digit, [ ] - = , or a hex virtual-key code like 0x77. Leave empty to disable.\n"
@@ -296,6 +313,11 @@ Config load_config(const std::wstring& path)
         else if (k == "VOLUME") c.volume = atoi(v.c_str());
         else if (k == "START_STATION") c.start_station = atoi(v.c_str());
         else if (k == "PAUSE_WHEN_UNFOCUSED") c.pause_unfocused = atoi(v.c_str()) != 0;
+        else if (k == "SHOW_SONG") c.show_song = atoi(v.c_str()) != 0;
+        else if (k == "SONG_LINES") c.song_lines = atoi(v.c_str()) != 0;
+        else if (k == "WHEEL_TEXT")
+            c.wheel_text = v.size() >= 2 && v.front() == '"' && v.back() == '"' ? v.substr(1, v.size() - 2) : v;
+        else if (k == "SONG_MAX_CHARS") c.song_max_chars = atoi(v.c_str());
         else if (k == "KEY_TOGGLE") c.key_toggle = parse_key(v);
         else if (k == "KEY_NEXT") c.key_next = parse_key(v);
         else if (k == "KEY_PREV") c.key_prev = parse_key(v);
@@ -472,6 +494,51 @@ double g_timer_still = 0.0;            // real seconds the game timer has not mo
 int g_wheel_fails = 0;
 int g_text_state = 0;                  // 0 = hook not installed, 1 = waiting for template, 2 = done
 int g_text_tries = 0;
+unsigned g_song_seq = 0;               // engine now-playing version last put on the wheel
+bool g_song_logged = false;
+
+// Cuts text to song_max_chars characters (UTF-8 aware), ending in "...".
+std::string cut_text(std::string s)
+{
+    if (g_cfg.song_max_chars > 0) {
+        size_t chars = 0, i = 0;
+        for (; i < s.size(); ++i) {
+            if (((unsigned char)s[i] & 0xC0) == 0x80) continue;   // UTF-8 continuation byte
+            if (chars == (size_t)g_cfg.song_max_chars) break;
+            ++chars;
+        }
+        if (i < s.size()) {
+            s.resize(i);
+            while (!s.empty() && s.back() == ' ') s.pop_back();
+            s += "...";
+        }
+    }
+    return s;
+}
+
+void replace_all(std::string& s, const std::string& from, const std::string& to)
+{
+    for (size_t p = 0; (p = s.find(from, p)) != std::string::npos; p += to.size()) s.replace(p, from.size(), to);
+}
+
+// Custom's wheel label from wheel_text: {station}, {title}, {artist}, {song}.
+std::string wheel_label(const fm::NowPlaying& np)
+{
+    const std::string name = g_cfg.station_name.empty() ? std::string("Custom") : g_cfg.station_name;
+    if (np.text.empty() || g_cfg.wheel_text.empty()) return name;
+    std::string out = g_cfg.wheel_text;
+    replace_all(out, "{station}", name);
+    replace_all(out, "{title}", cut_text(np.title));
+    replace_all(out, "{artist}", cut_text(np.artist));
+    replace_all(out, "{song}", cut_text(np.text));
+    // A file without an artist leaves a separator or line break dangling at the end: drop it.
+    for (bool changed = true; changed;) {
+        changed = false;
+        while (!out.empty() && (out.back() == ' ' || out.back() == '|' || out.back() == '-')) { out.pop_back(); changed = true; }
+        if (out.size() >= 3 && out.compare(out.size() - 3, 3, "~n~") == 0) { out.resize(out.size() - 3); changed = true; }
+    }
+    return out.empty() ? name : out;
+}
 constexpr uint32_t kTemplateLabel = 0xFD094486u;   // a real label, only read as a model
 double g_wheel_retry = 0.0;
 bool g_active = false;                 // Custom audio currently playing
@@ -585,6 +652,8 @@ void VISE_CALL on_tick(void*, double dt)
     if (g_cfg.wheel_mode && g_text_state == 0) {
         fm::meta_hook_install(&logf);
         g_text_state = fm::text_hook_install(&logf, kTemplateLabel) ? 1 : 2;
+        // The song lines answer labels through the text hook, so they need it.
+        if (g_text_state == 1 && g_cfg.song_lines) fm::song_hook_install(&logf);
         fm::wheel_set_label(kTemplateLabel);   // fallback until our own label works
     }
     if (g_text_state == 1) {
@@ -605,6 +674,29 @@ void VISE_CALL on_tick(void*, double dt)
             g_text_state = 2;
         }
     }
+
+    // Now playing: put the current song in Custom's wheel label when it changes.
+    if (g_cfg.wheel_mode && (g_cfg.show_song || g_cfg.song_lines) && g_text_state == 2 && fm::text_hook_ready()) {
+        const unsigned seq = g_engine.now_playing_seq();
+        if (seq != g_song_seq) {
+            g_song_seq = seq;
+            const fm::NowPlaying np = g_engine.now_playing();
+            if (g_cfg.show_song) {
+                const std::string label = wheel_label(np);
+                const bool ok = fm::text_hook_set(label);
+                if (!g_song_logged || !ok) {
+                    logf("custom-radio: wheel label %s \"%s\"", ok ? "now shows songs, e.g." : "could not be set to", label.c_str());
+                    g_song_logged = true;
+                }
+            }
+            if (g_cfg.song_lines) {
+                const std::string title = np.text.empty() ? std::string() : cut_text(np.title);
+                const std::string artist = np.text.empty() ? std::string() : cut_text(np.artist);
+                fm::text_hook_set_song(title, artist);
+            }
+        }
+    }
+    fm::song_hook_report(&logf);
 
     // Radio wheel: add Custom once the name is settled (retries a few times, then gives up).
     if (g_cfg.wheel_mode && g_text_state == 2 && g_wheel_fails < 5) {
@@ -633,6 +725,9 @@ void VISE_CALL on_tick(void*, double dt)
                 g_last_station_hash = h;
             }
             selected = h == fm::kCustomHash || g_custom_on;
+            // The wheel's song lines: only this vehicle, and only while it is tuned to Custom.
+            if (h == fm::kCustomHash) fm::song_hook_set_vehicle(veh.lo, veh.hi);
+            else fm::song_hook_set_vehicle(0, 0);
             // Remember the player's choice (0 = radio still starting / off: ignored).
             if (h != 0 && !g_restore_pending && (h == fm::kCustomHash) != g_last_custom) {
                 g_last_custom = h == fm::kCustomHash;
