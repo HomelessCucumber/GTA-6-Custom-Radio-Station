@@ -491,6 +491,7 @@ double g_trace_timer = 0.0;
 bool g_custom_live = false;            // in a vehicle, radio on, Custom tuned (last tick)
 int g_song_state = 0;                  // 0 = not set up, 1 = hooks in, 2 = unavailable
 unsigned g_song_shown = 0;             // engine song id the wheel text was last set for
+int g_song_pair = 1;                   // label pair in use (the first song switches to pair 0)
 fm::HudBlock* g_hud = nullptr;
 HWND g_game_wnd = nullptr;
 
@@ -793,8 +794,12 @@ void VISE_CALL on_tick(void*, double dt)
         const fm::NowPlaying np = g_engine.now_playing();
         if (np.song_id != g_song_shown && np.song_id != 0) {
             const std::string artist = np.artist.empty() ? std::string("Unknown Artist") : np.artist;
-            if (fm::text_hook_set_dynamic(fm::kSongTitleLabel, np.title) &&
-                fm::text_hook_set_dynamic(fm::kSongArtistLabel, artist)) {
+            const int next = g_song_pair ^ 1;
+            if (fm::text_hook_set_dynamic(fm::kSongTitleLabels[next], np.title) &&
+                fm::text_hook_set_dynamic(fm::kSongArtistLabels[next], artist)) {
+                // New labels make the wheel pick the new text up right away.
+                fm::song_hook_set_pair(next);
+                g_song_pair = next;
                 g_song_shown = np.song_id;
                 logf("custom-radio: now playing \"%s\" by \"%s\" (%u:%02u)", np.title.c_str(), artist.c_str(),
                      (unsigned)np.len_s / 60, (unsigned)np.len_s % 60);
@@ -802,7 +807,8 @@ void VISE_CALL on_tick(void*, double dt)
         }
         if (g_hud) {
             // The wheel asks for the song title every frame while it shows it.
-            const unsigned long long seen = fm::text_hook_last_lookup_ms(fm::kSongTitleLabel);
+            const unsigned long long seen = std::max(fm::text_hook_last_lookup_ms(fm::kSongTitleLabels[0]),
+                                                     fm::text_hook_last_lookup_ms(fm::kSongTitleLabels[1]));
             const bool show = g_custom_live && seen && GetTickCount64() - seen < 250;
             if (!g_game_wnd || !IsWindow(g_game_wnd)) {
                 g_game_wnd = nullptr;

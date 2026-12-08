@@ -29,18 +29,19 @@ using TextFn = int(__fastcall*)(void* entity);
 TextFn g_song_orig = nullptr;
 TextFn g_artist_orig = nullptr;
 std::atomic<bool> g_custom_playing{false};
+std::atomic<int> g_pair{0};
 bool g_installed = false;
 
 int __fastcall song_detour(void* e)
 {
     const int r = g_song_orig(e);
-    return (r == 0 && g_custom_playing.load(std::memory_order_relaxed)) ? (int)kSongTitleLabel : r;
+    return (r == 0 && g_custom_playing.load(std::memory_order_relaxed)) ? (int)kSongTitleLabels[g_pair.load(std::memory_order_relaxed)] : r;
 }
 
 int __fastcall artist_detour(void* e)
 {
     const int r = g_artist_orig(e);
-    return (r == 0 && g_custom_playing.load(std::memory_order_relaxed)) ? (int)kSongArtistLabel : r;
+    return (r == 0 && g_custom_playing.load(std::memory_order_relaxed)) ? (int)kSongArtistLabels[g_pair.load(std::memory_order_relaxed)] : r;
 }
 
 bool rd(uintptr_t a, void* out, size_t n)
@@ -95,11 +96,12 @@ bool song_hook_install(LogFn L)
         return false;
     }
     g_installed = true;
-    L("song: hooked radio song/artist text (labels %08X / %08X, used only while Custom plays)", kSongTitleLabel,
-      kSongArtistLabel);
+    L("song: hooked radio song/artist text (labels %08X / %08X, used only while Custom plays)", kSongTitleLabels[0],
+      kSongArtistLabels[0]);
     return true;
 }
 
 void song_hook_set_custom_playing(bool on) { g_custom_playing = on; }
+void song_hook_set_pair(int pair) { g_pair = pair & 1; }
 
 } // namespace fm
