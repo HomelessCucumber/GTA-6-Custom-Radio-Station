@@ -152,7 +152,7 @@ GlobalSystemMediaTransportControlsSession pick(GlobalSystemMediaTransportControl
     if (target < 1 || target > 2) return app;
     for (auto const& s : mgr.GetSessions()) {
         const std::wstring id{s.SourceAppUserModelId()};
-        if (!app && is_app(target, id) && !(target == 2 && apple_uia_running())) app = s;
+        if (!app && is_app(target, id)) app = s;
         else if (!browser && is_browser(id)) browser = s;
     }
     if (g_player[target] == "app") return app;
@@ -385,7 +385,7 @@ void run()
         }
         if (!target) continue;
         // The Apple Music app: read and steer its window (its media-controls info is unreliable).
-        if (target == 2 && g_player[2] != "browser") {
+        if (target == 2 && g_player[2] == "window") {
             const bool up = apple_uia_running();
             if (up) {
                 if (cur) { try { set_mixer_volume(mixer_names(last_aumid), 1.0f); } catch (...) {} cur = nullptr; last_aumid.clear(); }
@@ -393,7 +393,7 @@ void run()
                 continue;
             }
             apple_leave(apple);
-            if (g_player[2] == "app") {
+            {
                 if (!logged_none) { logged_none = true; L("media: the Apple Music app isn't running"); }
                 if (g_launch[2] && !launched) { launched = true; launch_app(2); L("media: starting the Apple Music app"); }
                 std::lock_guard<std::mutex> lk(g_mu);
