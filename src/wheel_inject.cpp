@@ -38,6 +38,7 @@ constexpr uint32_t ST_SIZE = 0x668;     // PS5 0x670, minus the 8-byte shift see
 constexpr uint32_t ST_ASSET = 0x360;
 constexpr uint32_t AS_OFF = 0x700, AS_MAX = 0x400;
 constexpr uint32_t ICON_DONOR = 0x914C61B6u;
+constexpr uint32_t kTemplateStationHash = 0xFD094486u;   // joaat("radio_mudclub"), Thrillbilly Mud Club Radio
 
 uintptr_t g_obj = 0;
 uint8_t* g_clone = nullptr;   // 0x1000 bytes: station at +0, asset at +0x700
@@ -102,12 +103,23 @@ void ui_entry(LogFn L, uint32_t wheel)
     if (!tab || !cnt || cnt > 200) { L("wheel: ui table not as expected (%u)", cnt); return; }
 
     // Logo: copied by value from another record (that record is not changed).
-    uint64_t logo = 0;
+    // station_icon = -1: the logo of the hidden station Custom is copied from (Thrillbilly Mud Club
+    // Radio, not on the wheel); custom_logo.cpp gives that texture the user's own logo.
     uint32_t want = ICON_DONOR;
-    if (g_icon_slot > 0 && (uint32_t)g_icon_slot < wheel)
+    if (g_icon_slot == -1)
+        want = kTemplateStationHash;
+    else if (g_icon_slot > 0 && (uint32_t)g_icon_slot < wheel)
         want = station_hash((uintptr_t)rq(g_obj + O_LIST + 8ull * (g_icon_slot - 1)));
-    for (uint16_t i = 0; i < cnt; ++i)
-        if (rd32(tab + i * 0x18u) == want) { logo = rq(tab + i * 0x18u + 8); break; }
+    auto find_logo = [&](uint32_t hash) -> uint64_t {
+        for (uint16_t i = 0; i < cnt; ++i)
+            if (rd32(tab + i * 0x18u) == hash) return rq(tab + i * 0x18u + 8);
+        return 0;
+    };
+    uint64_t logo = find_logo(want);
+    if (!logo && want != ICON_DONOR) {
+        L("wheel: no logo for station %08X (station_icon=%d), using the default", want, g_icon_slot);
+        logo = find_logo(ICON_DONOR);
+    }
 
     for (uint16_t i = 0; i < cnt; ++i)
         if (rd32(tab + i * 0x18u) == kCustomHash) {

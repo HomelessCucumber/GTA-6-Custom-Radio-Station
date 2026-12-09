@@ -15,8 +15,10 @@
 // Files (created on first run next to the plugin):   plugins\gta6-custom-radio\
 //   radio.ini     settings + key/button bindings
 //   music\        your own mp3 / flac / wav / ogg files (sub-folders scanned)
+//   logo.png      optional: Custom's logo on the wheel (see custom_logo.cpp)
 //   radio.log     this plugin's log (also mirrored into vise.log)
 
+#include "custom_logo.hpp"
 #include "radio_engine.hpp"
 #include "wheel_probe.hpp"
 #include "wheel_inject.hpp"
@@ -89,6 +91,7 @@ struct Config {
     bool silence_clone = true;
     bool custom_text = true;
     int  station_icon = 0;
+    std::string custom_logo = "logo.png";   // picture in the data folder; shown as Custom's logo if it exists
     bool mute_game_radio = true;
     bool shuffle = true;
     int  volume = 35;
@@ -149,7 +152,11 @@ const char kDefaultIni[] =
     "custom_text=1\n"
     "; wheel mode: logo. 0 = default, or 1-22 = use the logo of that station on the wheel\n"
     "; (numbered in the order the game lists its stations; try a few)\n"
+    "; -1 = the logo of Thrillbilly Mud Club Radio (a hidden station, so no other station shows it)\n"
     "station_icon=0\n"
+    "; your own logo for Custom: a picture with this name in this folder (PNG, JPG, BMP, ...; square,\n"
+    "; best 256x256). If the file is there, it replaces station_icon. Empty = off.\n"
+    "custom_logo=logo.png\n"
     "; silence the car's own radio while Custom is on\n"
     "mute_game_radio=1\n"
     "shuffle=1\n"
@@ -397,6 +404,7 @@ Config load_config(const std::wstring& path)
         else if (k == "CUSTOM_TEXT") c.custom_text = atoi(v.c_str()) != 0;
         else if (k == "SILENCE_CLONE") c.silence_clone = atoi(v.c_str()) != 0;
         else if (k == "STATION_ICON") c.station_icon = atoi(v.c_str());
+        else if (k == "CUSTOM_LOGO") c.custom_logo = v;
         else if (k == "MUTE_GAME_RADIO") c.mute_game_radio = atoi(v.c_str()) != 0;
         else if (k == "SHUFFLE") c.shuffle = atoi(v.c_str()) != 0;
         else if (k == "VOLUME") c.volume = atoi(v.c_str());
@@ -1306,6 +1314,16 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     logf("custom-radio: remembered: last choice %s", g_last_custom ? "Custom" : "another station");
     g_engine_started = true;
 
+    // Custom's own logo: drawn into the hidden Thrillbilly station's logo slot (station_icon -1).
+    if (g_cfg.wheel_mode && !g_cfg.custom_logo.empty()) {
+        const std::wstring logo = dir + L"\\" + widen(g_cfg.custom_logo);
+        if (GetFileAttributesW(logo.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            fm::wheel_set_icon_slot(-1);
+            fm::custom_logo_start(&logf, logo);
+            logf("logo: using %s as Custom's logo", g_cfg.custom_logo.c_str());
+        }
+    }
+
     if (api.register_tick(&on_tick, nullptr, &g_tick) == VISE_OK) {
         g_tick_registered = true;
         logf("custom-radio: ready. %s", g_cfg.wheel_mode ? "Pick Custom on the radio wheel in a vehicle (F8 also toggles)."
@@ -1328,6 +1346,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     }
     fm::overlay_stop();
     fm::yt_stop();
+    fm::custom_logo_stop();
     if (g_engine_started) g_engine.stop();
     fm::spotify_stop();
     g_engine_started = false;

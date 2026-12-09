@@ -180,6 +180,18 @@ normal volume back.
 - **It needs Windows' media controls:** when Spotify plays, the media box with the song should appear in
   quick settings. If it doesn't, see Troubleshooting.
 
+### Your own logo
+
+Put a picture named `logo.png` in `plugins\gta6-custom-radio\` and restart the game: Custom shows it on
+the radio wheel instead of a borrowed logo. Nothing in the game's files is changed.
+
+- Use a square picture, ideally 256x256. PNG, JPG, BMP, GIF and TIFF work; other sizes are resized to
+  256x256, and a non-square picture is stretched. Flat colours and bold shapes come out sharpest.
+- To use another file name, set `custom_logo` in `radio.ini`; leave it empty to turn the logo off.
+- The logo takes the slot of Thrillbilly Mud Club Radio, a hidden station, so no other station changes.
+- It's made for GTA VI 1.0.2.1. If it can't be applied, `radio.log` says why (lines starting with
+  `logo:`) and Custom shows the Thrillbilly logo.
+
 ---
 
 ## Settings (`plugins\gta6-custom-radio\radio.ini`)
@@ -193,7 +205,8 @@ with `;` are comments.
 | :--- | :--- | :--- |
 | `mode` | `wheel` | `wheel`: Custom is a station on the radio wheel. `hotkey`: no wheel entry, switch Custom on/off with the toggle key/button. `radio_off`: Custom plays whenever the radio wheel is set to OFF. |
 | `station_name` | `Custom` | The name shown on the radio wheel. |
-| `station_icon` | `0` | Logo on the wheel. `0` = default, `1`-`22` = use the logo of that wheel station (copied, that station keeps its own). The numbers follow the game's internal station order, so try a few. |
+| `station_icon` | `0` | Logo on the wheel. `0` = default, `1`-`22` = use the logo of that wheel station (copied, that station keeps its own). The numbers follow the game's internal station order, so try a few. `-1` = the logo of Thrillbilly Mud Club Radio, a hidden station that is not on the wheel, so no other station shows the same logo; see [Your own logo](#your-own-logo). |
+| `custom_logo` | `logo.png` | Your own logo for Custom: a picture with this name in `plugins\gta6-custom-radio\`. If the file is there, it replaces `station_icon`; empty = off. See [Your own logo](#your-own-logo). |
 | `volume` | `35` | Starting volume, `0`-`100`. |
 | `shuffle` | `1` | `1` = play Local Music in random order (each song once before any repeats), `0` = folder order. |
 | `pause_when_unfocused` | `1` | `1` = pause when you switch away from the game window. |

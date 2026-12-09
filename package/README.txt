@@ -198,7 +198,13 @@ General
   station_icon   (default: 0)
       Logo on the wheel. 0 = default, 1-22 = use the logo of that wheel station (copied,
       that station keeps its own). The numbers follow the game's internal station order, so
-      try a few.
+      try a few. -1 = the logo of Thrillbilly Mud Club Radio, a hidden station that is not on
+      the wheel. A logo.png in this folder replaces station_icon (see custom_logo).
+
+  custom_logo   (default: logo.png)
+      Your own logo for Custom: a picture with this name in plugins\gta6-custom-radio\.
+      Square, ideally 256x256 (PNG, JPG, BMP, GIF, TIFF; other sizes are resized). If the
+      file is there, Custom shows it; restart the game after changing it. Empty = off.
 
   volume   (default: 35)
       Starting volume, 0-100.
