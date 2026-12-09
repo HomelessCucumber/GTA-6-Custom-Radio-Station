@@ -1,6 +1,13 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 Play your own music (MP3, FLAC, WAV, OGG) on it.
 
+### 1.1.2 (hotfix)
+- The progress and volume bars are now drawn inside the game through VISE's overlay, so they show up
+  in recordings and clips. Needs `enable_overlay = true` in `vise.ini`; without it they fall back to
+  the old see-through window.
+- LT / RT button prompts at the ends of the progress bar.
+- Other plugins that draw with VISE's overlay (like `speedometer.asi`) and `.luau` scripts keep working.
+
 ### 1.1.1 (hotfix)
 - Fixed: Custom stopped when you got out of the car with the engine still running. It now stays on
   and fades with distance, like the game's radio.
@@ -15,7 +22,7 @@ Play your own music (MP3, FLAC, WAV, OGG) on it.
 - Custom stays silent while the car radio is turned off.
 - Fixed a crash after loading a save (thanks to gcardoso93).
 
-The progress and volume bars need the game in borderless or windowed mode.
+The progress and volume bars need `enable_overlay = true` in `vise.ini` to appear in recordings.
 
 **Install:** unzip, then copy the `plugins` folder into the folder that holds your runner `.exe`
 (for Larp that's `Larp\bin\`). **Updating:** replace `gta6-custom-radio.asi`; new settings are added

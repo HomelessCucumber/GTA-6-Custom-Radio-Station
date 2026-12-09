@@ -109,13 +109,15 @@ back to their starting values (`volume` and `game_radio_volume`) when the game r
 - **Song title and artist:** shown under the station name while Custom plays, and they change as soon as
   the song changes.
 - **Progress bar:** an orange bar under the song info, with your place in the song on the left and the
-  song's length on the right. It moves as the song plays and when you scrub. It only shows while the
+  song's length on the right, and **LT** / **RT** at its ends as a reminder of the scrub buttons. It moves as the song plays and when you scrub. It only shows while the
   radio wheel is open on Custom.
 - **Volume bar:** a vertical bar under the progress bar shows the volume while you change it with Y / B,
   and fades away after a couple of seconds.
 
-The progress and volume bars are drawn in a small see-through window over the game, so the game has to
-run **borderless or windowed**. In exclusive fullscreen, Windows may hide them.
+The progress and volume bars are drawn inside the game through VISE's overlay, so they also show up in
+recordings and clips. That needs `enable_overlay = true` in `vise.ini` (VISE leaves it off unless you turn it on). Without it, the mod
+draws them in a small see-through window over the game instead; then the game has to run borderless or
+windowed, and the bars won't show in recordings.
 
 ### Your music
 
@@ -224,8 +226,8 @@ Values: buttons joined with `+`: `RB` `LB` `A` `B` `X` `Y` `UP` `DOWN` `LEFT` `R
 - **The game stays on a black screen while loading:** set `custom_text=0` in `radio.ini`.
 - **No music:** make sure `music\` has supported files (the first line of `radio.log` says how many were found).
 - **A song plays under your music:** check that `silence_clone=1`.
-- **The progress bar doesn't show:** run the game borderless or windowed. If it shows in the wrong place,
-  move it with `bar_x` and `bar_y`.
+- **The progress bar doesn't show:** check that `vise.ini` has `enable_overlay = true`. If it shows in the
+  wrong place, move it with `bar_x` and `bar_y`.
 - **Saves:** with the mod installed, a save made on Custom usually loads back onto Custom; if not, pick it on
   the wheel. Without the mod, the game most likely just picks a normal station for that car. To be safe,
   switch to a normal station before saving.
@@ -237,8 +239,10 @@ Values: buttons joined with `+`: `RB` `LB` `A` `B` `X` `Y` `UP` `DOWN` `LEFT` `R
   asks for a station's song and artist text, and the function that turns the volume settings into the audio
   mixer's levels (only the radio's level is changed, and only while you've turned the game stations down).
   The others only answer for Custom and hand every other request straight back to the game.
-- The progress and volume bars are drawn in the mod's own click-through window on top of the game window;
-  nothing is drawn into the game itself.
+- The progress and volume bars are drawn through VISE's in-game overlay. VISE hands that overlay to the
+  first plugin by file name that asks for it, which is this one; the mod passes it straight on, so other
+  plugins that draw with it (for example `speedometer.asi`) and `.luau` scripts keep working.
+  Without the overlay it falls back to its own click-through window on top of the game.
 - Custom is a copy of a station in the mod's own memory, with its songs removed. The game's real stations
   aren't modified.
 - Built for GTA VI 1.0.2.1 only. If the game functions aren't where the mod expects, it turns those
