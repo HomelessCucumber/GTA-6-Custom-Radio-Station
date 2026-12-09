@@ -878,7 +878,9 @@ void VISE_CALL on_tick(void*, double dt)
                 if (!g_last_custom) {
                     g_restore_pending = false;
                 } else if (fm::wheel_custom_on_wheel()) {
-                    g_restore_wait += dt;
+                    // Only while the car radio is actually on and playing a station: retuning a
+                    // switched-off radio failed and left the radio wheel hanging the game.
+                    if (on && h != 0) g_restore_wait += dt; else g_restore_wait = 0.0;
                     if (h == fm::kCustomHash) {
                         g_restore_pending = false;
                         logf("custom-radio: the game restored Custom by itself");
