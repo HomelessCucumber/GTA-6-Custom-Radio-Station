@@ -96,7 +96,7 @@ std::vector<std::wstring> mixer_names(const std::wstring& aumid)
 }
 
 // Sets (or, with restore, puts back) the volume of the player's audio sessions.
-void set_mixer_volume(const std::vector<std::wstring>& names, float v)
+void set_mixer_volume(const std::vector<std::wstring>& names, float v, bool unmute = false)
 {
     IMMDeviceEnumerator* en = nullptr;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
@@ -129,6 +129,7 @@ void set_mixer_volume(const std::vector<std::wstring>& names, float v)
                             ISimpleAudioVolume* vol = nullptr;
                             if (SUCCEEDED(ctl->QueryInterface(__uuidof(ISimpleAudioVolume), reinterpret_cast<void**>(&vol)))) {
                                 vol->SetMasterVolume(std::clamp(v, 0.0f, 1.0f), nullptr);
+                                if (unmute) vol->SetMute(FALSE, nullptr);
                                 vol->Release();
                             }
                         }
@@ -355,6 +356,9 @@ void run()
     float applied_vol = -1.f;
     int last_play = -1, cur_target = 0, last_status = -1;
     GlobalSystemMediaTransportControlsSession cur{nullptr};   // the player being steered
+    bool you_paused = false;      // you paused the player in its app while Custom played it
+    bool seen_playing = false;    // playing at the last look
+    bool unmute_next = false;     // unmute it with the next volume change
     ULONGLONG next_poll = 0;
     AppleApp apple;
     double seek_pos = 0;                 // Apple Music: where the last scrub sent it
@@ -377,6 +381,7 @@ void run()
             cur_target = target;
             launched = logged_none = false;
             applied_vol = -1.f;
+            unmute_next = target != 0;   // picked as the source: a player muted in the mixer gets unmuted
             last_play = -1;
             last_status = -1;
             last_key.clear();
@@ -457,12 +462,26 @@ void run()
                     else if (c == kCmdPrev) s.TrySkipPreviousAsync().get();
                     else if (c == kCmdShuffleOn || c == kCmdShuffleOff) s.TryChangeShuffleActiveAsync(c == kCmdShuffleOn).get();
                 }
-                // Play / pause with the game, the car and the radio.
+                // Play / pause with the game, the car and the radio. Picking the source (or Custom becoming heard)
+                // starts it; Custom stopping being heard (car radio off, out of range, game paused) pauses it.
+                // A pause you make in the player's app while Custom plays it is kept until you press play there.
                 const int want = g_want_play ? 1 : 0;
-                if (want != last_play) {
+                const bool is_playing =
+                    s.GetPlaybackInfo().PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+                if (last_play == -1) {
+                    // Just became the source. At game start (not heard yet) whatever plays is left alone.
                     last_play = want;
-                    if (want) s.TryPlayAsync().get(); else s.TryPauseAsync().get();
+                    you_paused = false;
+                    if (want && !is_playing) s.TryPlayAsync().get();
+                } else if (want != last_play) {
+                    last_play = want;
+                    if (!want && is_playing) s.TryPauseAsync().get();
+                    else if (want && !is_playing && !you_paused) s.TryPlayAsync().get();
+                } else if (want && seen_playing && !is_playing) {
+                    you_paused = true;   // you paused it in the app while Custom played it
                 }
+                if (is_playing) you_paused = false;
+                seen_playing = is_playing;
                 // Scrubbing.
                 if (const int ms = g_seek_ms.exchange(0)) {
                     const auto tl = s.GetTimelineProperties();
@@ -495,9 +514,10 @@ void run()
                 }
                 // Volume (Custom's volume and the distance fade when you're out of the car).
                 const float v = g_volume.load();
-                if (std::fabs(v - applied_vol) > 0.004f) {
+                if (std::fabs(v - applied_vol) > 0.004f || unmute_next) {
                     applied_vol = v;
-                    set_mixer_volume(names, v);
+                    set_mixer_volume(names, v, unmute_next);
+                    unmute_next = false;
                 }
             }
 

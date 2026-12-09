@@ -26,6 +26,7 @@ struct OverlayState {
     unsigned long long source_ms = 0;
     // Controls box (bottom left) while the radio wheel is open: title and (action, buttons) rows.
     bool wheel_open = false;
+    bool xbox_names = false;      // button labels: Xbox (LT/RT) instead of PlayStation (L2/R2)
     std::string controls_title;
     std::vector<std::pair<std::string, std::string>> controls;
 };

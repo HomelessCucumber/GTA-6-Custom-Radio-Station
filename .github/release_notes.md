@@ -1,6 +1,28 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 Play your own music (MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or Spotify on it.
 
+### 1.3.0 fixes
+
+- With VISE's overlay off, the fallback window now shows the controls box and source-name notification.
+- Starting the game no longer pauses Spotify just because it was the last source. A manual pause in Spotify is respected.
+- Selecting Spotify clears its mixer mute. If the desktop app was turned down for capture, the mod tries to reset it to full volume on exit and recover it after an interrupted capture.
+- Settings and YouTube comments refer to the configured source and volume controls instead of assuming Xbox buttons.
+
+### 1.3.0 additions
+
+- **In-game audio for Custom:** your files, YouTube and Spotify desktop can sound like the game's car radio, with direction, distance and muffling.
+- **World radios and speakers** can play Custom, with song info, a logo, progress and playback controls in supported speaker menus.
+- **Music-only Custom** in game-audio mode: no ads or talk, plus silencing for matching DJ intros and outros.
+- **Spotify desktop capture** on supported Windows builds, with automatic level balancing and a `spotify_boost` setting.
+- **Direct PlayStation input** for DualSense, DualSense Edge and DualShock 4, with controller-specific prompts and PlayStation button names in settings.
+- **Directional sound in the mod's own player:** `game_sound=0` keeps the mod's output, with added playback from nearby world radios.
+
+**Updating to 1.3.0:** Replace `gta6-custom-radio.asi`. Copy `custom-index.lsix` and `dj-index.lsix`
+to `plugins\gta6-custom-radio\` next to `radio.ini`. Keep your settings, music and YouTube links.
+Use `game_sound=0` for direct playback with the Spotify web player.
+
+See `README.txt` in the zip for setup, settings and known limitations.
+
 ### New in 1.2.0
 - **YouTube and YouTube Music:** put playlist, album or video links in `youtube.txt`; each becomes a
   music source on Custom, with song info, progress bar, scrubbing, next / previous and shuffle.
@@ -39,7 +61,6 @@ YouTube playback uses yt-dlp, which YouTube's terms of service don't allow; use 
 The progress and volume bars need `enable_overlay = true` in `vise.ini` to appear in recordings.
 
 **Install:** unzip, then copy the `plugins` folder into the folder that holds your runner `.exe`
-(for Larp that's `Larp\bin\`). **Updating:** replace `gta6-custom-radio.asi`; new settings are added
-to your `radio.ini` automatically. Full instructions and every setting are in `README.txt`.
+(for Larp that's `Larp\bin\`). Full instructions and every setting are in `README.txt`.
 
 Built on [GTA6-FM](https://github.com/mastersword64/GTA6-FM) by mastersword64. Runs on [VISE](https://github.com/letilav0/VISE).

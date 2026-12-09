@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "spatial_dsp.hpp"
 #include "youtube.hpp"
 
 namespace fm {
@@ -45,7 +46,11 @@ public:
     void next_track();                // local music: next file; stream: next station
     void prev_track();                // local music: previous file (restart if >3 s in); stream: previous station
     void change_volume(int delta);
-    void set_gain(float g) { gain_ = g; }   // extra 0..1 factor (e.g. distance to the car), smoothed
+    void set_gain(float g) { gain_ = g; }
+    // true: the music goes to the game's sound engine (game_audio.cpp) and this engine's own output is silent.
+    void set_game_feed(bool on) { game_feed_ = on; }   // extra 0..1 factor (e.g. distance to the car), smoothed
+    // Where the sound comes from, for playback heard from outside (see spatial_dsp.hpp); smoothed.
+    void set_spatial(const SpatialParams& p) { std::lock_guard<std::mutex> lk(spatial_mx_); spatial_ = p; }
     void seek_by(int ms);             // scrub the current song (local files); negative = back
     void set_shuffle(bool on);
     void heartbeat();                 // called every game tick; audio pauses if ticks stop (game paused)
@@ -83,6 +88,10 @@ private:
     std::atomic<bool> playing_{false};
     std::atomic<int>  volume_{35};
     std::atomic<float> gain_{1.0f};
+    std::atomic<bool> game_feed_{false};
+    mutable std::mutex spatial_mx_;
+    SpatialParams spatial_{};
+    SpatialParams spatial() const { std::lock_guard<std::mutex> lk(spatial_mx_); return spatial_; }
     std::atomic<int>  station_{0};
     std::atomic<int>  station_gen_{0};   // bumped on station change / skip
     std::atomic<unsigned long long> hb_ms_{0};

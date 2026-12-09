@@ -15,8 +15,10 @@
 // Files (created on first run next to the plugin):   plugins\gta6-custom-radio\
 //   radio.ini     settings + key/button bindings
 //   music\        your own mp3 / flac / wav / ogg files (sub-folders scanned)
+//   logo.png      optional: Custom's logo on the wheel (see custom_logo.cpp)
 //   radio.log     this plugin's log (also mirrored into vise.log)
 
+#include "custom_logo.hpp"
 #include "radio_engine.hpp"
 #include "wheel_probe.hpp"
 #include "wheel_inject.hpp"
@@ -25,6 +27,10 @@
 #include "song_hook.hpp"
 #include "overlay.hpp"
 #include "radio_volume_hook.hpp"
+#include "radio_objects.hpp"
+#include "game_audio.hpp"
+#include "ds_pad.hpp"
+#include "spotify_capture.hpp"
 #include "youtube.hpp"
 #include "spotify.hpp"
 
@@ -89,6 +95,7 @@ struct Config {
     bool silence_clone = true;
     bool custom_text = true;
     int  station_icon = 0;
+    std::string custom_logo = "logo.png";   // picture in the data folder; shown as Custom's logo if it exists
     bool mute_game_radio = true;
     bool shuffle = true;
     int  volume = 35;
@@ -114,9 +121,11 @@ struct Config {
     int  key_shuffle = 0;
     bool song_bar = true;                             // progress bar (needs the .luau script)
     float bar_x = 0.4490f, bar_y = 0.2800f, bar_w = 0.0940f, bar_h = 0.0042f, bar_text = 0.0190f;
+    float speaker_bar_x = 0.4490f, speaker_bar_y = 0.2800f;   // the bar under a speaker's menu
     uint32_t bar_color = 0xFF8C00FF;                  // RRGGBBAA
     bool wheel_volume = true;                         // Y/B on the open radio wheel = volume
     bool show_controls = true;                        // controls box in the bottom-left while the wheel is open
+    int button_names = 0;                             // 0 = from the controller in use, 1 = PlayStation, 2 = Xbox
     WORD pad_wheel_vol_up = XINPUT_GAMEPAD_Y, pad_wheel_vol_down = XINPUT_GAMEPAD_B;
     WORD pad_wheel_source = XINPUT_GAMEPAD_X;          // next music source while the wheel is open
     int  volume_step = 5;
@@ -127,6 +136,12 @@ struct Config {
     bool play_outside = true;                         // keep playing from the car after getting out
     float outside_range = 35.0f;                      // metres until it fades out
     float outside_volume = 0.7f;                      // level just outside the car
+    bool play_from_radios = true;                     // radios in the world (speakers, stereos) can play Custom
+    float radio_range = 15.0f;                        // metres until a radio object fades out
+    float radio_volume = 0.8f;                        // level right next to a radio object
+    bool spatial_sound = true;                        // heard from outside: left/right, point source, muffling
+    bool game_sound = false;                          // off: it needs the copied station's songs (silence_clone=0)
+    float car_muffle = 0.5f;                          // 0-1, how muffled the car sounds from outside
     bool yt_auto_download = true, yt_auto_update = true;
     int  yt_cache_mb = 2048;
     bool spotify = true;                              // "Spotify" source on Custom
@@ -135,6 +150,7 @@ struct Config {
     bool apple_music = true;                          // "Apple Music" source on Custom
     std::string apple_music_player = "auto";
     bool apple_music_launch = true;
+    float spotify_boost = 0.0f;                       // dB on Spotify recorded through the game (game sound: off)
 };
 
 const char kDefaultIni[] =
@@ -146,13 +162,17 @@ const char kDefaultIni[] =
     "mode=wheel\n"
     "; wheel mode: name shown on the radio wheel\n"
     "station_name=Custom\n"
-        "; 1 = remove the copied station's songs so only your music plays on Custom\n"
+    "; 1 = remove the copied station's songs so only your music plays on Custom\n"
     "silence_clone=1\n"
     "; 1 = give Custom its own name via a text hook (0 = safe mode, borrows a hidden station's name)\n"
     "custom_text=1\n"
     "; wheel mode: logo. 0 = default, or 1-22 = use the logo of that station on the wheel\n"
     "; (numbered in the order the game lists its stations; try a few)\n"
+    "; -1 = the logo of Thrillbilly Mud Club Radio (a hidden station, so no other station shows it)\n"
     "station_icon=0\n"
+    "; your own logo for Custom: a picture with this name in this folder (PNG, JPG, BMP, ...; square,\n"
+    "; best 256x256). If the file is there, it replaces station_icon. Empty = off.\n"
+    "custom_logo=logo.png\n"
     "; silence the car's own radio while Custom is on\n"
     "mute_game_radio=1\n"
     "shuffle=1\n"
@@ -211,16 +231,18 @@ const char kDefaultIni[] =
     "; RRGGBB or RRGGBBAA\n"
     "bar_color=FF8C00\n"
     ";\n"
-    "; volume on the radio wheel: while the wheel is open, Y/B changes the volume of the\n"
+    "; volume on the radio wheel: while the wheel is open, the configured buttons change the volume of the\n"
     "; station playing (Custom's own volume, or the game radio's). A vertical bar under the song\n"
     "; bar shows it for vol_bar_seconds, then fades.\n"
     "wheel_volume=1\n"
     "; 1 = show the controller controls in the bottom-left corner while the radio wheel is open\n"
     "show_controls=1\n"
+    "; button names on screen: auto (from the controller in use), playstation or xbox\n"
+    "button_names=auto\n"
     "pad_wheel_vol_up=Y\n"
     "pad_wheel_vol_down=B\n"
     "volume_step=5\n"
-    "; game stations' volume, 0-100 (changed in game with Y/B on the wheel; this is the start value)\n"
+    "; game stations' volume, 0-100 (changed in game with the volume buttons on the wheel; start value)\n"
     "game_radio_volume=100\n"
     "vol_bar_height=0.085\n"
     "vol_bar_seconds=2\n"
@@ -230,6 +252,17 @@ const char kDefaultIni[] =
     "play_outside_car=1\n"
     "outside_range=35\n"
     "outside_volume=0.7\n"
+    "; how muffled the car sounds from outside, 0 (clear) - 1 (very)\n"
+    "car_muffle=0.5\n"
+    ";\n"
+    "; radios in the world (portable speakers, stereos): tune one to Custom and it plays your music\n"
+    "; from where it stands (range in metres; level right next to it, 0-1)\n"
+    "play_from_radios=1\n"
+    "radio_range=15\n"
+    "radio_volume=0.8\n"
+    "; sound heard from outside comes from its direction (left/right from the camera), is a single\n"
+    "; point instead of the song's stereo, and gets muffled behind you, far away and through the car\n"
+    "spatial_sound=1\n"
     ";\n"
     "; YouTube / YouTube Music: put video, album or playlist links in youtube.txt (one per line).\n"
     "; Each link becomes a music source on Custom, after Local Music; switch with the source buttons.\n"
@@ -240,7 +273,7 @@ const char kDefaultIni[] =
     "youtube_auto_update=1\n"
     "; songs are kept in the cache folder after their first play, up to this many MB (0 = no cache)\n"
     "youtube_cache_mb=2048\n"
-    "; switch music source on Custom (Local Music / each YouTube link): X with the radio wheel open,\n"
+    "; switch music source on Custom: use the source button shown in the controls box,\n"
     "; or these buttons / keys at any time\n"
     "pad_wheel_source=X\n"
     "pad_next_source=\n"
@@ -319,6 +352,11 @@ WORD parse_pad(std::string v)
             {"LEFT", XINPUT_GAMEPAD_DPAD_LEFT}, {"RIGHT", XINPUT_GAMEPAD_DPAD_RIGHT},
             {"BACK", XINPUT_GAMEPAD_BACK}, {"START", XINPUT_GAMEPAD_START},
             {"LS", XINPUT_GAMEPAD_LEFT_THUMB}, {"RS", XINPUT_GAMEPAD_RIGHT_THUMB},
+            // PlayStation names for the same buttons
+            {"CROSS", XINPUT_GAMEPAD_A}, {"CIRCLE", XINPUT_GAMEPAD_B}, {"SQUARE", XINPUT_GAMEPAD_X},
+            {"TRIANGLE", XINPUT_GAMEPAD_Y}, {"L1", XINPUT_GAMEPAD_LEFT_SHOULDER}, {"R1", XINPUT_GAMEPAD_RIGHT_SHOULDER},
+            {"CREATE", XINPUT_GAMEPAD_BACK}, {"SHARE", XINPUT_GAMEPAD_BACK}, {"OPTIONS", XINPUT_GAMEPAD_START},
+            {"L3", XINPUT_GAMEPAD_LEFT_THUMB}, {"R3", XINPUT_GAMEPAD_RIGHT_THUMB},
         };
         for (auto& n : names)
             if (t == n.n) bits |= n.b;
@@ -408,6 +446,7 @@ Config load_config(const std::wstring& path)
         else if (k == "CUSTOM_TEXT") c.custom_text = atoi(v.c_str()) != 0;
         else if (k == "SILENCE_CLONE") c.silence_clone = atoi(v.c_str()) != 0;
         else if (k == "STATION_ICON") c.station_icon = atoi(v.c_str());
+        else if (k == "CUSTOM_LOGO") c.custom_logo = v;
         else if (k == "MUTE_GAME_RADIO") c.mute_game_radio = atoi(v.c_str()) != 0;
         else if (k == "SHUFFLE") c.shuffle = atoi(v.c_str()) != 0;
         else if (k == "VOLUME") c.volume = atoi(v.c_str());
@@ -453,11 +492,17 @@ Config load_config(const std::wstring& path)
         else if (k == "SONG_BAR") c.song_bar = atoi(v.c_str()) != 0;
         else if (k == "BAR_X") c.bar_x = (float)atof(v.c_str());
         else if (k == "BAR_Y") c.bar_y = (float)atof(v.c_str());
+        else if (k == "SPEAKER_BAR_X") c.speaker_bar_x = (float)atof(v.c_str());
+        else if (k == "SPEAKER_BAR_Y") c.speaker_bar_y = (float)atof(v.c_str());
         else if (k == "BAR_WIDTH") c.bar_w = (float)atof(v.c_str());
         else if (k == "BAR_HEIGHT") c.bar_h = (float)atof(v.c_str());
         else if (k == "BAR_TEXT") c.bar_text = (float)atof(v.c_str());
         else if (k == "WHEEL_VOLUME") c.wheel_volume = atoi(v.c_str()) != 0;
         else if (k == "SHOW_CONTROLS") c.show_controls = atoi(v.c_str()) != 0;
+        else if (k == "BUTTON_NAMES") {
+            const std::string u = upper(trim(v));
+            c.button_names = u == "PLAYSTATION" || u == "PS" ? 1 : u == "XBOX" ? 2 : 0;
+        }
         else if (k == "PAD_WHEEL_VOL_UP") c.pad_wheel_vol_up = parse_pad(v);
         else if (k == "PAD_WHEEL_VOL_DOWN") c.pad_wheel_vol_down = parse_pad(v);
         else if (k == "VOLUME_STEP") c.volume_step = atoi(v.c_str());
@@ -468,6 +513,11 @@ Config load_config(const std::wstring& path)
         else if (k == "PLAY_OUTSIDE_CAR") c.play_outside = atoi(v.c_str()) != 0;
         else if (k == "OUTSIDE_RANGE") c.outside_range = (float)atof(v.c_str());
         else if (k == "OUTSIDE_VOLUME") c.outside_volume = (float)atof(v.c_str());
+        else if (k == "PLAY_FROM_RADIOS") c.play_from_radios = atoi(v.c_str()) != 0;
+        else if (k == "RADIO_RANGE") c.radio_range = (float)atof(v.c_str());
+        else if (k == "RADIO_VOLUME") c.radio_volume = (float)atof(v.c_str());
+        else if (k == "SPATIAL_SOUND") c.spatial_sound = atoi(v.c_str()) != 0;
+        else if (k == "CAR_MUFFLE") c.car_muffle = (float)atof(v.c_str());
         else if (k == "BAR_COLOR") {
             std::string h = v;
             if (!h.empty() && h[0] == '#') h.erase(0, 1);
@@ -501,7 +551,8 @@ const char kDefaultYoutube[] =
     "# GTA6 Custom Radio - YouTube / YouTube Music links\n"
     "#\n"
     "# One link per line: a playlist, an album or a single video. YouTube Music links work too.\n"
-    "# Each link is a music source on the Custom station (switch with X on the radio wheel, or Page Down).\n"
+    "# Each link is a music source on the Custom station (switch with the source button shown in the\n"
+    "# controls box while the radio wheel is open, or Page Down).\n"
     "# You can put a name before a link:\n"
     "#   Chill Mix=https://music.youtube.com/playlist?list=...\n"
     "# Lines starting with # are ignored. Restart the game after editing this file.\n"
@@ -637,12 +688,26 @@ WORD g_pad_now = 0;
 BYTE g_lt = 0, g_rt = 0;
 double g_scrub_timer = 0.0;
 bool g_custom_live = false;            // in a vehicle, radio on, Custom tuned (last tick)
+bool g_game_sound = false;             // Custom goes through the game's own sound engine
+double g_music_only_timer = 0.0;       // seconds until Custom is set to songs only again
+int g_game_sound_tries = 0;            // game-sound hookup retries left
+double g_game_sound_retry = 1.0;
+std::wstring g_dir;                    // the plugin's data folder
+bool g_custom_here = false;            // Custom tuned near you, playing or paused (last tick)
+bool g_custom_speaker_near = false;    // a radio object within hearing range is on and tuned to Custom
+constexpr float kSpeakerHearing = 40.0f;   // metres: about where the game's own speaker sound fades out
 int g_song_state = 0;                  // progress bar: 0 = not set up, 1 = running, 2 = unavailable
 bool g_bar_show_last = false;
 
 unsigned long long g_source_ms = 0;    // when the music source was switched (shown on screen briefly)
 vise::NativeHandle g_custom_veh{};     // the car Custom was playing in (kept after getting out)
 bool g_outside_last = false;
+int g_outside_kind = 0;                 // 0 = none, 1 = the car (from outside), 2 = a radio object
+double g_radio_scan = 0.0;              // seconds until the radio objects are checked again
+bool g_radio_found = false;             // a radio object near you plays Custom
+vise::Vec3 g_radio_pos{};
+float g_radio_dist = 0.0f;
+double g_spatial_log = 0.0;
 double g_outside_grace = 0.0;
 int g_game_vol = -1;                   // game stations' volume 0..100 (-1 = not loaded yet)
 int g_game_vol_applied = -1;           // last value set on g_game_vol_veh
@@ -654,19 +719,31 @@ int g_vol_dir = 0;                     // D-pad held: +1 / -1
 double g_vol_repeat = 0.0;
 int g_radio_on_last = -1;
 
+bool g_pad_sony = false, g_pad_xinput = false;   // controllers seen in the last poll
+
 void poll_pad()
 {
     g_pad_prev = g_pad_now;
     g_pad_now = 0;
-    if (!g_xinput) return;
-    for (DWORD i = 0; i < 4; ++i) {
+    uint16_t b = 0;
+    uint8_t lt = 0, rt = 0;
+    g_pad_sony = fm::ds_pad_state(&b, &lt, &rt);
+    g_pad_xinput = false;
+    for (DWORD i = 0; g_xinput && i < 4; ++i) {
         XINPUT_STATE st{};
         if (g_xinput(i, &st) == ERROR_SUCCESS) {
+            g_pad_xinput = true;
             g_pad_now = st.Gamepad.wButtons;
             g_lt = st.Gamepad.bLeftTrigger;
             g_rt = st.Gamepad.bRightTrigger;
             return;
         }
+    }
+    // No Xbox-style controller (no DSX / DS4Windows): the PlayStation controller read directly.
+    if (g_pad_sony) {
+        g_pad_now = b;
+        g_lt = lt;
+        g_rt = rt;
     }
 }
 
@@ -681,24 +758,40 @@ Config g_cfg;
 fm::RadioEngine g_engine;
 
 // "RB + A", "D-pad Left", ... for the controls box.
+// Which names the screen uses: the setting, or the controller in use (a PlayStation controller read
+// directly wins, also under DSX; otherwise an Xbox-style controller means Xbox names).
+bool g_names_xbox = false;                         // last decision (kept while no controller reports)
+
+bool xbox_names()
+{
+    if (g_cfg.button_names == 1) return false;
+    if (g_cfg.button_names == 2) return true;
+    if (g_pad_sony) g_names_xbox = false;
+    else if (g_pad_xinput) g_names_xbox = true;
+    return g_names_xbox;
+}
+
 std::string pad_name(WORD w)
 {
-    static const struct { WORD bit; const char* name; } kNames[] = {
-        {XINPUT_GAMEPAD_LEFT_SHOULDER, "LB"},   {XINPUT_GAMEPAD_RIGHT_SHOULDER, "RB"},
-        {XINPUT_GAMEPAD_BACK, "View"},          {XINPUT_GAMEPAD_START, "Menu"},
-        {XINPUT_GAMEPAD_LEFT_THUMB, "LS"},      {XINPUT_GAMEPAD_RIGHT_THUMB, "RS"},
-        {XINPUT_GAMEPAD_DPAD_UP, "D-pad Up"},   {XINPUT_GAMEPAD_DPAD_DOWN, "D-pad Down"},
-        {XINPUT_GAMEPAD_DPAD_LEFT, "D-pad Left"}, {XINPUT_GAMEPAD_DPAD_RIGHT, "D-pad Right"},
-        {XINPUT_GAMEPAD_A, "A"}, {XINPUT_GAMEPAD_B, "B"}, {XINPUT_GAMEPAD_X, "X"}, {XINPUT_GAMEPAD_Y, "Y"},
+    struct Name { WORD bit; const char* ps; const char* xb; };
+    static const Name kNames[] = {
+        {XINPUT_GAMEPAD_LEFT_SHOULDER, "L1", "LB"},       {XINPUT_GAMEPAD_RIGHT_SHOULDER, "R1", "RB"},
+        {XINPUT_GAMEPAD_BACK, "Create", "View"},          {XINPUT_GAMEPAD_START, "Options", "Menu"},
+        {XINPUT_GAMEPAD_LEFT_THUMB, "L3", "LS"},          {XINPUT_GAMEPAD_RIGHT_THUMB, "R3", "RS"},
+        {XINPUT_GAMEPAD_DPAD_UP, "D-pad Up", "D-pad Up"}, {XINPUT_GAMEPAD_DPAD_DOWN, "D-pad Down", "D-pad Down"},
+        {XINPUT_GAMEPAD_DPAD_LEFT, "D-pad Left", "D-pad Left"}, {XINPUT_GAMEPAD_DPAD_RIGHT, "D-pad Right", "D-pad Right"},
+        {XINPUT_GAMEPAD_A, "Cross", "A"}, {XINPUT_GAMEPAD_B, "Circle", "B"},
+        {XINPUT_GAMEPAD_X, "Square", "X"}, {XINPUT_GAMEPAD_Y, "Triangle", "Y"},
     };
+    const bool xb = xbox_names();
     std::string out;
     for (auto& n : kNames)
-        if (w & n.bit) out += (out.empty() ? "" : " + ") + std::string(n.name);
+        if (w & n.bit) out += (out.empty() ? "" : " + ") + std::string(xb ? n.xb : n.ps);
     return out;
 }
 
 // The controller controls that apply right now (Custom: its own; game stations: volume only).
-std::vector<std::pair<std::string, std::string>> controls_list(bool custom)
+std::vector<std::pair<std::string, std::string>> controls_list(bool custom, bool speaker = false)
 {
     std::vector<std::pair<std::string, std::string>> c;
     const std::string wheel = "Hold D-pad Left + ";   // the radio wheel is open while D-pad Left is held
@@ -708,9 +801,15 @@ std::vector<std::pair<std::string, std::string>> controls_list(bool custom)
         if (g_cfg.pad_prev_track) c.push_back({"Previous song", pad_name(g_cfg.pad_prev_track)});
         if (g_cfg.pad_scrub_hold) {
             const std::string hold = "Hold " + pad_name(g_cfg.pad_scrub_hold) + " + ";
-            c.push_back({"Scrub forward", hold + "RT"});
-            c.push_back({"Scrub back", hold + "LT"});
+            c.push_back({"Scrub forward", hold + (xbox_names() ? "RT" : "R2")});
+            c.push_back({"Scrub back", hold + (xbox_names() ? "LT" : "L2")});
         }
+    }
+    if (speaker) {
+        if (g_cfg.pad_wheel_source && g_engine.station_count() > 1)
+            c.push_back({"Next music source", pad_name(g_cfg.pad_wheel_source)});
+        if (g_cfg.pad_next && g_engine.station_count() > 1) c.push_back({"Next music source", pad_name(g_cfg.pad_next)});
+        return c;
     }
     if (g_cfg.wheel_volume) {
         if (g_cfg.pad_wheel_vol_up) c.push_back({"Volume up", wheel + pad_name(g_cfg.pad_wheel_vol_up)});
@@ -867,7 +966,7 @@ void VISE_CALL on_tick(void*, double dt)
         logf("custom-radio: Custom radio %s", g_custom_on ? "ON" : "OFF");
         if (g_custom_on) announce();
     }
-    if ((k_next || k_prev) && g_custom_live && g_engine.station_count() > 1) {
+    if ((k_next || k_prev) && (g_custom_live || g_custom_here) && g_engine.station_count() > 1) {
         if (k_next) g_engine.next_station(); else g_engine.prev_station();
         announce();
         g_saved_station = g_engine.station_index();
@@ -876,7 +975,9 @@ void VISE_CALL on_tick(void*, double dt)
         g_source_ms = GetTickCount64();
     }
     // Song/pause buttons only while Custom is tuned AND the car radio is on (state from the last tick).
-    const bool custom_selected_prev = g_custom_live;
+    // With game sound also while Custom plays from a speaker or a parked car near you (last tick).
+    // (Custom tuned near you counts even while paused, so the same button resumes it.)
+    const bool custom_selected_prev = g_custom_live || g_custom_here;
 
     // Scrubbing (only while Custom is playing): hold the scrub button, then RT forward / LT back.
     {
@@ -960,8 +1061,19 @@ void VISE_CALL on_tick(void*, double dt)
     }
     fm::song_hook_report(&logf);
 
-    // Radio wheel: add Custom once the name is settled (retries a few times, then gives up).
-    if (g_cfg.wheel_mode && g_text_state == 2 && g_wheel_fails < 5) {
+    // Game sound not hooked at startup (the game may not be fully loaded yet): try again once a second.
+    if (g_game_sound_tries > 0 && (g_game_sound_retry -= dt) <= 0.0) {
+        g_game_sound_retry = 1.0;
+        --g_game_sound_tries;
+        g_game_sound = fm::game_audio_install(&logf, g_dir + L"\\custom-index.lsix");
+        if (g_game_sound) { g_game_sound_tries = 0; logf("game-sound: hooked on a later try"); }
+        else if (g_game_sound_tries == 0) logf("game-sound: gave up; Custom uses the plugin's own player");
+        fm::wheel_set_silence(g_cfg.silence_clone && !g_game_sound);
+    }
+
+    // Radio wheel: add Custom once the name is settled (retries a few times, then gives up). Waits while
+    // game sound is still being hooked: the copied station is built differently with and without it.
+    if (g_cfg.wheel_mode && g_text_state == 2 && g_wheel_fails < 5 && g_game_sound_tries == 0) {
         g_wheel_retry -= dt;
         if (g_wheel_retry <= 0.0) {
             g_wheel_retry = 2.0;
@@ -995,6 +1107,7 @@ void VISE_CALL on_tick(void*, double dt)
             const bool radio_off = !on;
             selected = (h == fm::kCustomHash && !radio_off) || g_custom_on;
             // The wheel's song lines: only this vehicle, and only while its radio plays Custom.
+            fm::song_hook_set_player_vehicle(veh.lo, veh.hi);
             if (h == fm::kCustomHash && !radio_off) fm::song_hook_set_vehicle(veh.lo, veh.hi);
             else fm::song_hook_set_vehicle(0, 0);
             // Remember the player's choice (0 = radio still starting / off: ignored).
@@ -1041,13 +1154,15 @@ void VISE_CALL on_tick(void*, double dt)
     // quieter with distance (the game's own car radio does the same).
     bool outside = false;
     float gain = 1.0f;
+    int src_kind = 0;           // where Custom is heard from: 1 = the car (from outside), 2 = a radio object
+    vise::Vec3 src_pos{};
     if (g_cfg.wheel_mode && in_vehicle) {
         // Remember the car while Custom plays in it. The game can switch the radio's on-flag off
         // while the player is still climbing out, so only forget it for another station / car.
         if (g_custom_live) { g_custom_veh = veh; g_outside_grace = 1.0; }
         else if (!same(g_custom_veh, veh) || (g_last_station_hash != 0 && g_last_station_hash != fm::kCustomHash))
             g_custom_veh = {};
-    } else if (g_cfg.wheel_mode && g_cfg.play_outside && g_custom_veh.valid() && ped.valid()) {
+    } else if (!g_game_sound && g_cfg.wheel_mode && g_cfg.play_outside && g_custom_veh.valid() && ped.valid()) {
         const bool exists = inv.call<bool>(N::ENTITY::DOES_ENTITY_EXIST, g_custom_veh);
         const bool engine = exists && inv.call<bool>(N::VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING, g_custom_veh);
         const bool on = exists && inv.call<bool>(N::AUDIO::_GET_ENTITY_RADIO_IS_ON, g_custom_veh);
@@ -1066,12 +1181,8 @@ void VISE_CALL on_tick(void*, double dt)
         const bool radio = on && (st == fm::kCustomHash || tuned == fm::kCustomHash);
         if (radio) g_outside_grace = 1.0; else g_outside_grace -= dt;   // ride out a brief flicker
         if (g_outside_grace > 0.0) {
-            const vise::Vec3 a = inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, ped, true);
-            const vise::Vec3 b = inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, g_custom_veh, true);
-            const float d = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
-            const float range = std::max(5.0f, g_cfg.outside_range);
-            const float t = std::clamp((d - 2.0f) / (range - 2.0f), 0.0f, 1.0f);
-            gain = std::clamp(g_cfg.outside_volume, 0.0f, 1.0f) * (1.0f - t) * (1.0f - t);
+            src_pos = inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, g_custom_veh, true);
+            src_kind = 1;
             outside = true;
         } else {
             g_custom_veh = {};
@@ -1079,10 +1190,127 @@ void VISE_CALL on_tick(void*, double dt)
     } else if (!in_vehicle) {
         g_custom_veh = {};
     }
-    if (outside != g_outside_last) {
-        g_outside_last = outside;
-        logf("custom-radio: %s", outside ? "out of the car, Custom keeps playing from it" : "back to normal playback");
+    // Radios in the world (portable speakers, stereos) tuned to Custom: play from the nearest one,
+    // unless Custom already plays in the car you're in. Checked 4 times a second.
+    const vise::Vec3 me = ped.valid() ? inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, ped, true) : vise::Vec3{};
+    auto dist = [](const vise::Vec3& a, const vise::Vec3& b) {
+        return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+    };
+    // With game sound the game plays them itself; the scan then only tells the song-name hook which
+    // radios are on Custom.
+    if (g_cfg.wheel_mode && (g_game_sound || (g_cfg.play_from_radios && !g_custom_live)) && ped.valid()) {
+        g_radio_scan -= dt;
+        if (g_radio_scan <= 0.0) {
+            g_radio_scan = 0.25;
+            g_radio_found = false;
+            std::vector<std::pair<uint64_t, uint64_t>> on_custom;
+            bool custom_in_range = false;   // a speaker on Custom close enough to hear (game sound)
+            static std::vector<std::pair<fm::RadioObject, long long>> s_seen;   // last state per object, for the log
+            for (const fm::RadioObject& o : fm::radio_objects_list()) {
+                const vise::NativeHandle h{o.lo, o.hi};
+                long long key = 0;
+                uint32_t st = 0;
+                vise::Vec3 p{};
+                if (!inv.call<bool>(N::ENTITY::DOES_ENTITY_EXIST, h)) {
+                    fm::radio_objects_forget(o);
+                } else {
+                    const bool on = inv.call<bool>(N::AUDIO::_GET_ENTITY_RADIO_IS_ON, h);
+                    st = inv.call<uint32_t>(N::AUDIO::_GET_ENTITY_RADIO_STATION, h);
+                    key = 1 | (on ? 2 : 0) | (st == fm::kCustomHash ? 4 : 0) | (long long)st << 8;
+                    if (on && st == fm::kCustomHash) {
+                        on_custom.push_back({o.lo, o.hi});
+                        // Far-away speakers on Custom don't keep your music running.
+                        if (g_game_sound && !custom_in_range &&
+                            dist(me, inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, h, false)) <= kSpeakerHearing)
+                            custom_in_range = true;
+                    }
+                    if (on && st == fm::kCustomHash && !g_game_sound) {
+                        p = inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, h, false);
+                        const float d = dist(me, p);
+                        if (!g_radio_found || d < g_radio_dist) { g_radio_found = true; g_radio_dist = d; g_radio_pos = p; }
+                    }
+                }
+                auto it = std::find_if(s_seen.begin(), s_seen.end(), [&](const auto& e) { return e.first.lo == o.lo && e.first.hi == o.hi; });
+                if (it == s_seen.end()) { s_seen.push_back({o, -1}); it = s_seen.end() - 1; }
+                if (it->second != key) {
+                    it->second = key;
+                    if (key == 0) logf("radios: a radio object is gone");
+                    else logf("radios: radio object %016llX: %s%s (station %08X)", (unsigned long long)o.hi, key & 2 ? "on" : "off",
+                              key & 4 ? ", on Custom" : "", st);
+                }
+            }
+            if (s_seen.size() > 64) s_seen.erase(s_seen.begin(), s_seen.begin() + 32);
+            fm::song_hook_set_radios(on_custom);
+            g_custom_speaker_near = custom_in_range;
+        }
+        if (g_radio_found) {
+            const float range = std::max(5.0f, g_cfg.radio_range);
+            const float d = dist(me, g_radio_pos);
+            // Use the radio if it is the better-placed source (closer for its own range than the car).
+            const bool use = src_kind == 0 ||
+                             d / range < dist(me, src_pos) / std::max(5.0f, g_cfg.outside_range);
+            if (use && d < range) { src_kind = 2; src_pos = g_radio_pos; outside = true; }
+        }
+    } else {
+        g_radio_found = false;
     }
+
+    // Heard from a source in the world: volume by distance, and where it comes from.
+    fm::SpatialParams sp{};
+    if (src_kind != 0 && ped.valid()) {
+        const bool car = src_kind == 1;
+        const float range = std::max(5.0f, car ? g_cfg.outside_range : g_cfg.radio_range);
+        const float d = dist(me, src_pos);
+        // Real sound: half as loud each time the distance doubles (from 1.5 m), then a gentle
+        // fade to silence over the last 30% of the range.
+        const float law = 1.5f / std::max(1.5f, d);
+        const float edge = std::clamp((range - d) / (0.3f * range), 0.0f, 1.0f);
+        gain = std::clamp(car ? g_cfg.outside_volume : g_cfg.radio_volume, 0.0f, 1.0f) * law * edge * edge;
+        if (g_cfg.spatial_sound) {
+            // Which way you face: from the camera to your character (third person); in first person
+            // (camera on the character) from the camera's rotation, z = heading in radians.
+            const vise::Vec3 cam = inv.call<vise::Vec3>(N::CAMERA::GET_FINAL_RENDERED_CAM_COORD);
+            float fx = me.x - cam.x, fy = me.y - cam.y;
+            float flen = std::sqrt(fx * fx + fy * fy);
+            const char* how = "camera to you";
+            if (flen < 0.4f) {
+                const vise::Vec3 rot = inv.call<vise::Vec3>(N::CAMERA::GET_FINAL_RENDERED_CAM_ROT, 2);
+                fx = -std::sin(rot.z); fy = std::cos(rot.z); flen = 1.0f;
+                how = "camera rotation";
+            }
+            fx /= flen; fy /= flen;
+            // Direction to the source from your character (the listener).
+            float vx = src_pos.x - me.x, vy = src_pos.y - me.y;
+            const float len = std::sqrt(vx * vx + vy * vy);
+            float behind = 0.0f;
+            if (len > 0.3f) {
+                vx /= len; vy /= len;
+                sp.pan = (vx * fy - vy * fx) * std::clamp(len / 1.0f, 0.0f, 1.0f);   // right = (fy, -fx)
+                behind = std::max(0.0f, -(vx * fx + vy * fy));
+            }
+            sp.active = true;
+            sp.point = std::clamp(0.7f + d / 4.0f, 0.0f, 1.0f);
+            sp.device = car ? 0.4f : 1.0f;
+            sp.muffle = std::min(1.0f, (car ? std::clamp(g_cfg.car_muffle, 0.0f, 1.0f) : 0.0f) + 0.25f * behind +
+                                           0.25f * std::min(1.0f, d / range) + ((!car && in_vehicle) ? 0.4f : 0.0f));
+            sp.room = d / (d + 4.0f);
+            if ((g_spatial_log -= dt) <= 0.0) {
+                g_spatial_log = 3.0;
+                logf("custom-radio: 3D %s %.1f m: volume %.2f, pan %+.2f, behind %.2f, muffle %.2f, room %.2f (facing %.2f %.2f from %s)",
+                     car ? "car" : "radio", d, gain, sp.pan, behind, sp.muffle, sp.room, fx, fy, how);
+            }
+        }
+    }
+    g_engine.set_spatial(sp);
+
+    if (src_kind != g_outside_kind) {
+        g_outside_kind = src_kind;
+        g_spatial_log = 0.0;
+        logf("custom-radio: %s", src_kind == 1 ? "out of the car, Custom keeps playing from it"
+                                 : src_kind == 2 ? "Custom plays from a radio near you"
+                                                 : "back to normal playback");
+    }
+    g_outside_last = outside;
     g_engine.set_gain(gain);
 
     // Progress bar under the wheel's song lines (overlay window, see overlay.cpp).
@@ -1095,10 +1323,13 @@ void VISE_CALL on_tick(void*, double dt)
         const fm::NowPlaying np = g_engine.now_playing();
         // Wheel on screen: it asks for Custom's song line every frame while it is open.
         const unsigned long long seen = fm::song_hook_last_answer_ms();
-        const bool show = g_cfg.song_bar && g_custom_live && seen && GetTickCount64() - seen < 350;
+        bool show = g_cfg.song_bar && g_custom_live && seen && GetTickCount64() - seen < 350;
         // Radio wheel open (any station): D-pad up/down = volume of the station playing.
         const unsigned long long any = fm::song_hook_last_call_ms();
         const bool wheel_open = in_vehicle && any && GetTickCount64() - any < 350;
+        // A speaker's menu showing Custom's song (it asks for Custom's lines every frame while open).
+        const unsigned long long radio_seen = fm::song_hook_last_radio_answer_ms();
+        const bool speaker = g_cfg.song_bar && !in_vehicle && radio_seen && GetTickCount64() - radio_seen < 350;
         // Not while a bumper is held: RB+A / RB+B are the song buttons.
         const WORD shoulders = XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER;
         auto held = [&](WORD c) {
@@ -1108,7 +1339,7 @@ void VISE_CALL on_tick(void*, double dt)
         const bool down = g_cfg.wheel_volume && wheel_open && held(g_cfg.pad_wheel_vol_down);
         if (!wheel_open) g_vol_ms = 0;   // the volume bar goes with the wheel
         // X on the open wheel: next music source on Custom (not with a bumper: RB+X is pause).
-        if (wheel_open && g_custom_live && g_engine.station_count() > 1 && pad_combo(g_cfg.pad_wheel_source) &&
+        if (((wheel_open && g_custom_live) || speaker) && g_engine.station_count() > 1 && pad_combo(g_cfg.pad_wheel_source) &&
             (g_pad_now & shoulders) == 0) {
             g_engine.next_station();
             announce();
@@ -1134,6 +1365,8 @@ void VISE_CALL on_tick(void*, double dt)
             }
             g_vol_ms = GetTickCount64();
         }
+        // A speaker's menu showing Custom's song: the bar goes under its lines (own position).
+        if (speaker && !show) show = true;
         if (show != g_bar_show_last) {
             g_bar_show_last = show;
             logf("bar: %s", show ? "shown" : "hidden");
@@ -1142,8 +1375,8 @@ void VISE_CALL on_tick(void*, double dt)
         o.show = show;
         o.pos_s = np.pos_s;
         o.len_s = np.len_s;
-        o.x = g_cfg.bar_x;
-        o.y = g_cfg.bar_y;
+        o.x = speaker ? g_cfg.speaker_bar_x : g_cfg.bar_x;
+        o.y = speaker ? g_cfg.speaker_bar_y : g_cfg.bar_y;
         o.w = g_cfg.bar_w;
         o.h = g_cfg.bar_h;
         o.text_size = g_cfg.bar_text;
@@ -1152,10 +1385,11 @@ void VISE_CALL on_tick(void*, double dt)
         o.vol_hold_s = g_cfg.vol_bar_seconds;
         o.vol_h = g_cfg.vol_bar_height;
         o.source = narrow(g_engine.station_name(g_engine.station_index()));
-        o.wheel_open = g_cfg.show_controls && wheel_open;
+        o.xbox_names = xbox_names();
+        o.wheel_open = g_cfg.show_controls && (wheel_open || speaker);
         if (o.wheel_open) {
-            o.controls = controls_list(g_custom_live);
-            o.controls_title = g_custom_live ? "CUSTOM RADIO CONTROLS" : "RADIO CONTROLS";
+            o.controls = speaker ? controls_list(true, true) : controls_list(g_custom_live);
+            o.controls_title = (g_custom_live || speaker) ? "CUSTOM RADIO CONTROLS" : "RADIO CONTROLS";
         }
         o.source_ms = g_source_ms;
         const uint32_t c = g_cfg.bar_color;
@@ -1163,15 +1397,39 @@ void VISE_CALL on_tick(void*, double dt)
         o.fill[2] = (uint8_t)(c >> 8);  o.fill[3] = (uint8_t)c;
         fm::overlay_update(o);
     }
-    const bool active = ((selected && in_vehicle) || outside) && !g_user_paused && !g_game_paused &&
+    // Game sound: song lengths for game_audio.cpp, and play whenever the game decodes Custom near you.
+    if (g_game_sound) {
+        float lens[32] = {};
+        const size_t n = std::min<size_t>(fm::game_audio_station_count(), 32);
+        for (size_t i = 0; i < n; ++i) lens[i] = inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_DURATION, fm::game_audio_station_hash(i));
+        fm::game_audio_set_lengths(inv.call<float>(N::AUDIO::_GET_CURRENT_TRACK_DURATION, fm::kCustomHash), lens, n);
+        g_engine.set_game_feed(true);
+        // Custom: songs only, no DJ or ads (the copied station has its own). Repeated in case the game resets it.
+        if ((g_music_only_timer -= dt) <= 0.0) {
+            g_music_only_timer = 5.0;
+            inv.call<void>(N::AUDIO::_SET_RADIO_STATION_MUSIC_ONLY, fm::kCustomHash, true);
+            static bool s_logged = false;
+            if (!s_logged) { s_logged = true; logf("game-sound: Custom set to songs only (no ads or talk segments)"); }
+        }
+    }
+    const bool heard = g_game_sound && (fm::game_audio_custom_heard(1500) || (g_custom_speaker_near && !in_vehicle));
+    const bool active = ((selected && in_vehicle) || outside || heard) && !g_user_paused && !g_game_paused &&
                         (focused || !g_cfg.pause_unfocused);
+    // Custom tuned near you (your car, or a speaker), whether playing or paused.
+    // (A speaker or car radio on Custom within 40 m counts too, before its song is recognized.)
+    g_custom_here = (selected && in_vehicle) || outside || heard || (g_game_sound && g_custom_speaker_near);
+    if (g_game_sound) {
+        // The DJ silencer only matches the DJ's own recordings, so it needs no dialogue check. It runs
+        // whenever Custom is tuned near you, also while your music is paused.
+        fm::game_audio_set_custom_playing(g_custom_here);
+    }
     if (active != g_active) {
         g_active = active;
         g_engine.set_playing(active);
     }
 
     // Keep the car's own radio silent while Custom plays (hotkey mode).
-    const bool want_mute = !g_cfg.radio_off_mode && g_cfg.mute_game_radio && selected && in_vehicle;
+    const bool want_mute = !g_game_sound && !g_cfg.radio_off_mode && g_cfg.mute_game_radio && selected && in_vehicle;
     if (g_muted_veh.valid() && (!want_mute || !same(g_muted_veh, veh))) {
         set_vehicle_radio_volume(inv, g_muted_veh, 1.0f);
         g_muted_veh = {};
@@ -1218,12 +1476,13 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 {
     const vise::Host api(host);
     if (const auto status = api.check(); status != VISE_OK) return status;
-    if (const auto status = vise::fill_info(info, "gta6-custom-radio", "1.2.0", "based on GTA6-FM by mastersword64"); status != VISE_OK)
+    if (const auto status = vise::fill_info(info, "gta6-custom-radio", "1.3.0", "based on GTA6-FM by mastersword64"); status != VISE_OK)
         return status;
     g_host = api;
 
     const std::wstring mdir = module_dir();
     const std::wstring dir = mdir + L"\\gta6-custom-radio";
+    g_dir = dir;
     // An older install (GTA6-FM for VISE) used plugins\\gta6-fm: take its settings and music over.
     const std::wstring old_dir = mdir + L"\\gta6-fm";
     bool migrated = false;
@@ -1247,7 +1506,11 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     }
     g_cfg = load_config(dir + L"\\radio.ini");
     fm::wheel_set_icon_slot(g_cfg.station_icon);
-    fm::wheel_set_silence(g_cfg.silence_clone);
+    // Game sound: the copied station keeps its songs, so the game streams them on Custom; their
+    // decoded sound is then replaced with yours (game_audio.cpp). Without it, the copy stays silent.
+    g_game_sound = g_cfg.wheel_mode && g_cfg.game_sound && fm::game_audio_install(&logf, dir + L"\\custom-index.lsix");
+    g_game_sound_tries = (g_cfg.wheel_mode && g_cfg.game_sound && !g_game_sound) ? 30 : 0;   // retried once a second
+    fm::wheel_set_silence(g_cfg.silence_clone && !g_game_sound);
 
     std::vector<std::wstring> files;
     scan_music(dir + L"\\music", files);
@@ -1279,6 +1542,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 
     if (HMODULE xi = LoadLibraryW(L"xinput1_4.dll"))
         g_xinput = reinterpret_cast<XInputGetStateFn>(GetProcAddress(xi, "XInputGetState"));
+    fm::ds_pad_start(&logf);
 
     if (!api.has_natives()) {
         logf("custom-radio: host has no natives capability; plugin idle");
@@ -1311,6 +1575,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         sc.apple_player = g_cfg.apple_music_player;
         sc.apple_launch = g_cfg.apple_music_launch;
         fm::spotify_start(&logf, sc);
+        if (g_game_sound) {
+            fm::spotcap_set_boost_db(g_cfg.spotify_boost);
+            fm::spotcap_start(&logf);
+        }
     }
     if (!yt_urls.empty()) {
         fm::YtConfig yc;
@@ -1325,8 +1593,19 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     g_game_vol = g_cfg.game_radio_volume;
     if (g_cfg.media_slider >= 0 && g_cfg.media_slider < 6)
         fm::radio_volume_hook_install(&logf, fm::kSliderVars[g_cfg.media_slider]);
+    if (g_cfg.wheel_mode && (g_cfg.play_from_radios || g_game_sound)) fm::radio_objects_install(&logf);
     logf("custom-radio: remembered: last choice %s", g_last_custom ? "Custom" : "another station");
     g_engine_started = true;
+
+    // Custom's own logo: drawn into the hidden Thrillbilly station's logo slot (station_icon -1).
+    if (g_cfg.wheel_mode && !g_cfg.custom_logo.empty()) {
+        const std::wstring logo = dir + L"\\" + widen(g_cfg.custom_logo);
+        if (GetFileAttributesW(logo.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            fm::wheel_set_icon_slot(-1);
+            fm::custom_logo_start(&logf, logo);
+            logf("logo: using %s as Custom's logo", g_cfg.custom_logo.c_str());
+        }
+    }
 
     if (api.register_tick(&on_tick, nullptr, &g_tick) == VISE_OK) {
         g_tick_registered = true;
@@ -1350,7 +1629,12 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     }
     fm::overlay_stop();
     fm::yt_stop();
+    fm::custom_logo_stop();
+    fm::radio_objects_uninstall();
+    fm::game_audio_uninstall();
+    fm::ds_pad_stop();
     if (g_engine_started) g_engine.stop();
+    fm::spotcap_stop();
     fm::spotify_stop();
     g_engine_started = false;
     flush_log_to_host();

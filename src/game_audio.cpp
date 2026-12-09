@@ -1,0 +1,417 @@
+// game_audio.cpp  --  see game_audio.hpp.
+#include "game_audio.hpp"
+#include "wheel_probe.hpp"   // find_game_base
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <algorithm>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace fm {
+namespace {
+
+#include "station_table.inc"   // generated from the research catalog: audio.rpf offset -> station, song, length
+
+// GTA VI 1.0.2.1: where xapu.dll!XApuEnqueueCommand's address is kept in the game's import table.
+constexpr uintptr_t kEnqueueIatRva = 0x6794158;
+constexpr uint32_t kActivate = 1, kDeactivate = 2, kProcess = 3;
+constexpr unsigned kRate = 48000;                  // the game's decode rate
+constexpr size_t kRing = kRate * 4;                // 4 s of your music, stereo
+constexpr uint64_t kLead = kRate * 35 / 100;       // a new stream starts this far behind the newest sample
+constexpr uint64_t kTooOld = kRate * 2;            // a stream further behind than this jumps forward
+constexpr float kSameLength = 0.2f;                // seconds
+
+using EnqueueFn = HRESULT (*)(void* handle, const uint8_t* command, uint32_t* total);
+
+LogFn g_log = nullptr;
+void** g_slot = nullptr;
+std::atomic<EnqueueFn> g_next{nullptr};
+std::atomic<bool> g_on{false};
+
+// ---- fingerprints: crc32(previous packet) << 32 | crc32(packet) -> catalog item (1-based) ----
+std::vector<std::pair<uint64_t, uint32_t>> g_index;
+uint32_t g_crc[256];
+
+void crc_init()
+{
+    for (uint32_t i = 0; i < 256; ++i) {
+        uint32_t c = i;
+        for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        g_crc[i] = c;
+    }
+}
+
+uint32_t crc32(const uint8_t* p, size_t n)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; ++i) c = g_crc[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+// The DJ's own recordings (dj-index.lsix, made from the game's audio files by make_dj_index.py):
+// 1 = Back Country's DJ lines at the end of songs, 2 = its song intros.
+std::vector<std::pair<uint64_t, uint32_t>> g_dj_index;
+
+uint32_t index_find(const std::vector<std::pair<uint64_t, uint32_t>>& index, uint64_t key)
+{
+    auto it = std::lower_bound(index.begin(), index.end(), std::make_pair(key, 0u));
+    return it != index.end() && it->first == key ? it->second : 0;
+}
+uint32_t index_find(uint64_t key) { return index_find(g_index, key); }
+
+bool load_index(const std::wstring& path, std::vector<std::pair<uint64_t, uint32_t>>& g_index)
+{
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return false;
+    static const char kMagic[8] = {'L', 'S', 'I', 'X', 1, 0, 0, 0};
+    char hdr[12] = {};
+    uint32_t n = 0;
+    bool ok = fread(hdr, 1, 12, f) == 12 && memcmp(hdr, kMagic, 8) == 0;
+    if (ok) {
+        memcpy(&n, hdr + 8, 4);
+        std::vector<uint8_t> raw((size_t)n * 12);
+        ok = n > 0 && fread(raw.data(), 1, raw.size(), f) == raw.size();
+        if (ok) {
+            g_index.resize(n);
+            for (uint32_t i = 0; i < n; ++i) {
+                memcpy(&g_index[i].first, &raw[(size_t)i * 12], 8);
+                memcpy(&g_index[i].second, &raw[(size_t)i * 12 + 8], 4);
+            }
+            if (!std::is_sorted(g_index.begin(), g_index.end())) std::sort(g_index.begin(), g_index.end());
+        }
+    }
+    fclose(f);
+    return ok;
+}
+
+// ---- song lengths ----
+constexpr size_t kStations = sizeof(kStationHashes) / sizeof(kStationHashes[0]);
+constexpr size_t kItems = sizeof(kCatalog) / sizeof(kCatalog[0]);
+std::atomic<float> g_custom_len{0.0f};
+std::atomic<float> g_station_len[kStations];
+
+std::atomic<unsigned long long> g_custom_song_ms{0};   // when Custom's current song started (tick time)
+std::atomic<bool> g_custom_playing{false};              // Custom is heard (your car or a speaker near you)
+std::atomic<long long> g_dj_muted{0};
+
+// 0: not Custom's song. 1: Custom's song. 2: Custom's song, but a real station plays the very same song
+// right now (Custom shares Back Country's songs), so the stream could be either.
+int is_custom_song(float len)
+{
+    const float c = g_custom_len.load();
+    // The game's length for the playing song is a little under the catalog's (about 0.05-0.1 s).
+    const float dc = std::fabs(c - len);
+    if (len <= 0 || c <= 0 || dc > kSameLength) return 0;
+    int result = 1;
+    for (size_t i = 0; i < kStations; ++i) {
+        const float v = g_station_len[i].load();
+        if (v <= 0) continue;
+        if (std::fabs(v - c) < 0.02f) result = 2;            // the same song as Custom's, on a real station
+        else if (std::fabs(v - len) <= dc) return 0;         // another station's song of nearly the same length
+    }
+    return result;
+}
+
+// ---- your music: a ring of stereo float at 48 kHz ----
+std::mutex g_ring_mu;
+std::vector<float> g_ring(kRing * 2);
+uint64_t g_written = 0;            // frames written so far
+uint64_t g_flush_at = 0;           // frame where the newest song / skip starts
+unsigned g_in_rate = 0;
+double g_in_pos = 1.0;             // resampler read position in g_work
+std::vector<float> g_work;         // last 3 input frames, then the new ones (stereo)
+
+// ---- decode streams ----
+struct Stream {
+    bool have_prev = false;
+    uint32_t prev_crc = 0;
+    bool custom = false;
+    bool cursor_set = false;
+    uint64_t cursor = 0;
+    // Packets, matched and replaced ones (counters), the catalog item it plays, its channels.
+    uint32_t packets = 0, matched = 0, replaced = 0, item = 0, ch = 0;
+    bool dj = false;                 // silenced as Custom's DJ
+    bool dj_noted = false;           // "left alone" logged once
+    unsigned long long last_ms = 0;  // last packet
+    bool ever_item = false;
+};
+std::mutex g_st_mu;
+std::unordered_map<uint64_t, Stream> g_streams;   // key: connection handle ^ stream id
+std::atomic<unsigned long long> g_last_heard{0};
+std::atomic<long long> g_replaced{0}, g_missed{0};
+
+uint64_t stream_key(void* h, uint32_t stream) { return (uint64_t)(uintptr_t)h * 0x9E3779B97F4A7C15ull ^ stream; }
+
+bool seh_copy(void* dst, const void* src, size_t n)
+{
+    __try { memcpy(dst, src, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool seh_zero(void* dst, size_t n)
+{
+    __try { memset(dst, 0, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// Writes `frames` of your music for this stream into the game's decoded buffer.
+void fill(Stream& s, float* out, uint32_t frames, uint32_t ch)
+{
+    static thread_local std::vector<float> tmp;
+    tmp.assign((size_t)frames * ch, 0.0f);
+    {
+        std::lock_guard<std::mutex> lk(g_ring_mu);
+        const uint64_t w = g_written;
+        if (!s.cursor_set || s.cursor + kTooOld < w || s.cursor > w) {
+            s.cursor = w > kLead ? w - kLead : 0;
+            s.cursor_set = true;
+        }
+        if (s.cursor < g_flush_at) s.cursor = g_flush_at;   // skipped: the old audio is not played out
+        for (uint32_t i = 0; i < frames && s.cursor < w; ++i, ++s.cursor) {
+            const size_t k = (size_t)(s.cursor % kRing) * 2;
+            if (ch == 2) { tmp[i * 2] = g_ring[k]; tmp[i * 2 + 1] = g_ring[k + 1]; }
+            else tmp[i] = 0.5f * (g_ring[k] + g_ring[k + 1]);
+        }
+    }
+    seh_copy(out, tmp.data(), tmp.size() * sizeof(float));
+}
+
+HRESULT hooked_enqueue(void* h, const uint8_t* cmd, uint32_t* total)
+{
+    const EnqueueFn next = g_next.load();
+    uint8_t c[64];
+    const bool ok = g_on.load() && cmd && seh_copy(c, cmd, sizeof c);
+    const HRESULT hr = next(h, cmd, total);   // the game's packet is decoded here, synchronously
+    if (!ok) return hr;
+    uint32_t kind, stream;
+    memcpy(&kind, c, 4);
+    memcpy(&stream, c + 4, 4);
+    if (kind != kActivate && kind != kDeactivate && kind != kProcess) return hr;
+
+    std::lock_guard<std::mutex> lk(g_st_mu);
+    Stream& s = g_streams[stream_key(h, stream)];
+    if (kind != kProcess) {
+        s = Stream{};
+        return hr;
+    }
+
+    // Process: { id[24], pitch_ramp, target_pitch, first_frame, frame_count, input_length, input*, output_length, output* }
+    uint32_t frames, in_len, out_len;
+    uintptr_t in_ptr, out_ptr;
+    memcpy(&frames, c + 36, 4);
+    memcpy(&in_len, c + 40, 4);
+    memcpy(&in_ptr, c + 44, 8);
+    memcpy(&out_len, c + 52, 4);
+    memcpy(&out_ptr, c + 56, 8);
+
+    uint8_t pkt[4096];
+    if (in_ptr && in_len >= 24 && in_len <= sizeof pkt && seh_copy(pkt, (const void*)in_ptr, in_len)) {
+        const uint32_t crc = crc32(pkt, in_len);
+        if (s.have_prev) {
+            if (const uint32_t item = index_find((uint64_t)s.prev_crc << 32 | crc); item >= 1 && item <= kItems) {
+                // A stream plays one recording from start to end: once it is Custom's song, it stays so.
+                // When a real station plays the same song too, the first stream found is Custom's.
+                bool custom;
+                const int m = is_custom_song(kCatalog[item - 1].seconds);
+                if (s.custom && s.item == item) custom = true;
+                else if (m == 2) {
+                    custom = true;
+                    for (const auto& kv : g_streams)
+                        if (&kv.second != &s && kv.second.custom && kv.second.item == item) { custom = false; break; }
+                } else custom = m == 1;
+                if (custom != s.custom && g_log)
+                    g_log("game-sound: a stream %s Custom's song (%s, %.1f s)", custom ? "plays" : "no longer plays",
+                          kCatalog[item - 1].title, kCatalog[item - 1].seconds);
+                s.custom = custom;
+                s.item = item;
+                s.ever_item = true;
+                ++s.matched;
+            }
+        }
+        // Custom's DJ: one of the DJ's own recordings while Custom is near you. Nothing else can match:
+        // dialogue, people and other stations are different recordings. (A real Back Country radio right
+        // next to Custom loses its DJ lines too: they are the same recordings.)
+        if (s.have_prev && !s.dj && !s.custom && !s.ever_item && !g_dj_index.empty()) {
+            if (const uint32_t which = index_find(g_dj_index, (uint64_t)s.prev_crc << 32 | crc)) {
+                const unsigned long long now = GetTickCount64();
+                static std::atomic<int> s_dj_logs{300};
+                if (g_custom_playing.load()) {
+                    s.dj = true;
+                    ++g_dj_muted;
+                    if (g_log && s_dj_logs.fetch_sub(1) > 0)
+                        g_log("game-sound: silenced Custom's DJ (%s), %.1f s into Custom's song",
+                              which == 1 ? "end-of-song line" : "song intro", (now - g_custom_song_ms.load()) / 1000.0);
+                } else if (!s.dj_noted && g_log && s_dj_logs.fetch_sub(1) > 0) {
+                    s.dj_noted = true;
+                    g_log("game-sound: the DJ's recording plays but Custom isn't near you; left alone");
+                }
+            }
+        }
+        s.prev_crc = crc;
+        s.have_prev = true;
+    } else {
+        s.have_prev = false;
+    }
+
+    s.last_ms = GetTickCount64();
+    ++s.packets;
+    if (frames) s.ch = out_len / (4 * frames) >= 2 ? 2 : 1;
+    if (s.dj && SUCCEEDED(hr) && out_ptr && frames) seh_zero(reinterpret_cast<void*>(out_ptr), (std::min)(out_len, frames * 4u * (s.ch ? s.ch : 1)));
+    if (s.custom && SUCCEEDED(hr) && out_ptr && frames) {
+        ++s.replaced;
+        const uint32_t ch = out_len / (4 * frames) >= 2 ? 2 : 1;
+        const uint32_t n = (std::min)(frames, out_len / (4 * ch));
+        fill(s, reinterpret_cast<float*>(out_ptr), n, ch);
+        g_last_heard = GetTickCount64();
+        ++g_replaced;
+    }
+    return hr;
+}
+
+bool readable(const void* p, size_t n, bool exec)
+{
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!p || !VirtualQuery(p, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)))
+        return false;
+    if (exec && !(mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+        return false;
+    return static_cast<const uint8_t*>(p) + n <= static_cast<const uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+}
+
+bool patch(void** slot, void* fn, void** old)
+{
+    DWORD prot = 0;
+    if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &prot)) return false;
+    *old = InterlockedExchangePointer(slot, fn);
+    DWORD ignored = 0;
+    VirtualProtect(slot, sizeof(void*), prot, &ignored);
+    return true;
+}
+
+} // namespace
+
+bool game_audio_install(LogFn log, const std::wstring& index_path)
+{
+    g_log = log;
+    if (g_slot) return true;
+    uint8_t* base = find_game_base();
+    if (!base) { log("game-sound: the game was not found in memory"); return false; }
+    auto** slot = reinterpret_cast<void**>(base + kEnqueueIatRva);
+    if (!readable(slot, sizeof(void*), false) || !readable(*slot, 1, true)) {
+        log("game-sound: the game's audio decoder import is not where expected (another game version?)");
+        return false;
+    }
+    crc_init();
+    if (!load_index(index_path, g_index)) {
+        log("game-sound: fingerprint index %ls missing or unreadable", index_path.c_str());
+        return false;
+    }
+    g_work.assign(3 * 2, 0.0f);
+    g_next = reinterpret_cast<EnqueueFn>(*slot);
+    void* old = nullptr;
+    if (!patch(slot, reinterpret_cast<void*>(&hooked_enqueue), &old)) {
+        log("game-sound: cannot change the decoder import");
+        return false;
+    }
+    g_slot = slot;
+    g_on = true;
+    log("game-sound: on (%zu fingerprints, %zu songs); Custom is heard through the game's own sound", g_index.size(), kItems);
+    {
+        std::wstring dj = index_path;
+        const size_t slash = dj.find_last_of(L"\\/");
+        dj = (slash == std::wstring::npos ? std::wstring() : dj.substr(0, slash + 1)) + L"dj-index.lsix";
+        if (load_index(dj, g_dj_index))
+            log("game-sound: DJ silencer ready (%zu fingerprints of the DJ's own recordings)", g_dj_index.size());
+        else
+            log("game-sound: dj-index.lsix missing; the DJ is not silenced");
+    }
+    return true;
+}
+
+void game_audio_uninstall()
+{
+    g_on = false;
+    if (g_slot) {
+        void* old = nullptr;
+        patch(g_slot, reinterpret_cast<void*>(g_next.load()), &old);
+        g_slot = nullptr;
+    }
+}
+
+bool game_audio_installed() { return g_slot != nullptr; }
+
+size_t game_audio_station_count() { return kStations; }
+uint32_t game_audio_station_hash(size_t i) { return i < kStations ? kStationHashes[i] : 0; }
+
+void game_audio_set_lengths(float custom, const float* stations, size_t n)
+{
+    if (std::fabs(custom - g_custom_len.load()) > 0.05f) g_custom_song_ms = GetTickCount64();
+    g_custom_len = custom;
+    for (size_t i = 0; i < kStations; ++i) g_station_len[i] = i < n ? stations[i] : 0.0f;
+}
+
+void game_feed_push(const int16_t* in, size_t frames, unsigned rate, float gain)
+{
+    if (!g_on.load() || !rate || !frames) return;
+    std::lock_guard<std::mutex> lk(g_ring_mu);
+    if (rate != g_in_rate) {
+        g_in_rate = rate;
+        g_in_pos = 1.0;
+        g_work.assign(3 * 2, 0.0f);
+    }
+    const float k = gain / 32768.0f;
+    const size_t old = g_work.size() / 2;
+    g_work.resize((old + frames) * 2);
+    for (size_t i = 0; i < frames * 2; ++i) g_work[old * 2 + i] = in[i] * k;
+    const size_t total = g_work.size() / 2;
+    const double step = (double)rate / kRate;
+    // Cubic (Catmull-Rom) resampling to 48 kHz.
+    while (g_in_pos + 2.0 < (double)total) {
+        const size_t i = (size_t)g_in_pos;
+        const float t = (float)(g_in_pos - (double)i);
+        const size_t w = (size_t)(g_written % kRing) * 2;
+        for (int c = 0; c < 2; ++c) {
+            const float y0 = g_work[(i - 1) * 2 + c], y1 = g_work[i * 2 + c], y2 = g_work[(i + 1) * 2 + c],
+                        y3 = g_work[(i + 2) * 2 + c];
+            const float a = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3;
+            const float b = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+            const float d = -0.5f * y0 + 0.5f * y2;
+            g_ring[w + c] = ((a * t + b) * t + d) * t + y1;
+        }
+        ++g_written;
+        g_in_pos += step;
+    }
+    // Keep the last 3 input frames for the next call.
+    const size_t keep_from = total - 3;
+    g_work.erase(g_work.begin(), g_work.begin() + keep_from * 2);
+    g_in_pos -= (double)keep_from;
+}
+
+void game_audio_set_custom_playing(bool on) { g_custom_playing = on; }
+
+void game_feed_flush()
+{
+    std::lock_guard<std::mutex> lk(g_ring_mu);
+    g_flush_at = g_written;
+}
+
+bool game_audio_custom_heard(unsigned ms)
+{
+    const unsigned long long t = g_last_heard.load();
+    return t && GetTickCount64() - t < ms;
+}
+
+void game_audio_stats(long long* replaced, long long* missed)
+{
+    *replaced = g_replaced.load();
+    *missed = g_missed.load();
+}
+
+} // namespace fm
