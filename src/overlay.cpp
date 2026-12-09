@@ -441,7 +441,7 @@ void bridge_draw(const fm::UiBridge* b)
 extern "C" __declspec(dllexport) int __cdecl vise_luau_set_ui_bridge(const fm::UiBridge* bridge)
 {
     // First call comes from VISE; a second one (depth 1) comes back from a plugin we passed it to.
-    const int d = g_depth;
+    const int d = fm::g_depth;
     if (d == 0) {
         if (bridge && bridge->size < offsetof(fm::UiBridge, draw_line)) return 1;   // too old to use
         fm::g_bridge = bridge;
@@ -452,16 +452,16 @@ extern "C" __declspec(dllexport) int __cdecl vise_luau_set_ui_bridge(const fm::U
     const int n = fm::next_plugins(sets, disps, 8);
     int r = 0;
     if (d < n) {
-        ++g_depth;
+        ++fm::g_depth;
         r = sets[d](bridge);
-        --g_depth;
+        --fm::g_depth;
     }
     return d == 0 ? 0 : r;
 }
 
 extern "C" __declspec(dllexport) int __cdecl vise_luau_dispatch_ui(int overlay_open)
 {
-    const int d = g_depth;
+    const int d = fm::g_depth;
     if (d == 0) {
         if (const fm::UiBridge* b = fm::g_bridge.load()) {
             __try { bridge_draw(b); }
@@ -474,9 +474,9 @@ extern "C" __declspec(dllexport) int __cdecl vise_luau_dispatch_ui(int overlay_o
     if (n < 0) n = fm::next_plugins(sets, disps, 8);
     int r = 0;
     if (d < n) {
-        ++g_depth;
+        ++fm::g_depth;
         r = disps[d](overlay_open);
-        --g_depth;
+        --fm::g_depth;
     }
     return r;
 }
