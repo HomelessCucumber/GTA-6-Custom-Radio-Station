@@ -382,6 +382,131 @@ IUIAutomationRangeValuePattern* scrubber()
     return rv;
 }
 
+// ---- keeping Apple Music's windows out of sight while its slider is moved -------------------
+// Moving the slider makes Apple Music show / raise its window over the game (without taking the
+// focus). During a scrub and 1.5 s after it: its windows are fully transparent, pushed behind the
+// game, minimized again if they were, and windows that pop up are hidden again.
+struct WinSnap {
+    HWND h;
+    bool vis, min, layered, had_attr;
+    LONG_PTR ex;
+    COLORREF key;
+    BYTE alpha;
+    DWORD flags;
+};
+std::vector<WinSnap> g_snaps;
+ULONGLONG g_guard_until = 0;
+HWND g_game = nullptr;
+std::set<DWORD> g_guard_pids;
+bool g_said_guard = false;
+
+struct AllWins { std::set<DWORD> pids; std::vector<HWND> wins; };
+BOOL CALLBACK enum_all(HWND h, LPARAM lp)
+{
+    auto* a = reinterpret_cast<AllWins*>(lp);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (a->pids.count(pid)) a->wins.push_back(h);
+    return TRUE;
+}
+
+void make_clear(WinSnap& w)
+{
+    if (!w.layered) SetWindowLongPtrW(w.h, GWL_EXSTYLE, w.ex | WS_EX_LAYERED);
+    SetLayeredWindowAttributes(w.h, 0, 0, LWA_ALPHA);
+}
+
+WinSnap snap_of(HWND h)
+{
+    WinSnap w{};
+    w.h = h;
+    w.vis = IsWindowVisible(h) != FALSE;
+    w.min = IsIconic(h) != FALSE;
+    w.ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+    w.layered = (w.ex & WS_EX_LAYERED) != 0;
+    if (w.layered) w.had_attr = GetLayeredWindowAttributes(h, &w.key, &w.alpha, &w.flags) != FALSE;
+    return w;
+}
+
+void guard_begin(const std::set<DWORD>& pids, HWND game)
+{
+    g_guard_until = GetTickCount64() + 1500;
+    // While the game is in front it can stop other apps from taking the focus.
+    if (!g_unlock_at) {
+        const BOOL locked = LockSetForegroundWindow(LSFW_LOCK);
+        if (!g_said_lock) {
+            g_said_lock = true;
+            L("apple: focus lock during scrubbing: %s", locked ? "on" : "not available (the game isn't the foreground app)");
+        }
+        if (locked) g_unlock_at = g_guard_until;
+    } else {
+        g_unlock_at = g_guard_until;
+    }
+    if (!g_snaps.empty()) return;   // already guarding: just extend
+    g_guard_pids = pids;
+    g_game = game;
+    AllWins a;
+    a.pids = pids;
+    EnumWindows(enum_all, reinterpret_cast<LPARAM>(&a));
+    for (HWND h : a.wins) {
+        WinSnap w = snap_of(h);
+        make_clear(w);
+        g_snaps.push_back(w);
+    }
+}
+
+void guard_enforce()
+{
+    if (g_snaps.empty()) return;
+    // New windows that appeared meanwhile: guard them too.
+    AllWins a;
+    a.pids = g_guard_pids;
+    EnumWindows(enum_all, reinterpret_cast<LPARAM>(&a));
+    for (HWND h : a.wins) {
+        if (std::none_of(g_snaps.begin(), g_snaps.end(), [h](const WinSnap& w) { return w.h == h; })) {
+            WinSnap w = snap_of(h);
+            w.vis = false;   // it wasn't there before: keep it hidden
+            make_clear(w);
+            g_snaps.push_back(w);
+        }
+    }
+    for (auto& w : g_snaps) {
+        if (!IsWindow(w.h)) continue;
+        const bool vis = IsWindowVisible(w.h) != FALSE, mn = IsIconic(w.h) != FALSE;
+        if (!w.vis && vis) {
+            ShowWindow(w.h, SW_HIDE);
+            if (!g_said_guard) {
+                g_said_guard = true;
+                wchar_t t[128] = {}, c[128] = {};
+                GetWindowTextW(w.h, t, 127);
+                GetClassNameW(w.h, c, 127);
+                L("apple: hid a window Apple Music showed while scrubbing: '%s' (%s)", narrow(t).c_str(), narrow(c).c_str());
+            }
+        } else if (w.min && !mn) {
+            ShowWindow(w.h, SW_SHOWMINNOACTIVE);
+        } else if (vis) {
+            SetWindowPos(w.h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+    }
+    if (g_game && IsWindow(g_game) && GetForegroundWindow() != g_game) SetForegroundWindow(g_game);
+}
+
+void guard_end()
+{
+    guard_enforce();
+    for (auto& w : g_snaps) {
+        if (!IsWindow(w.h)) continue;
+        if (w.layered) {
+            if (w.had_attr) SetLayeredWindowAttributes(w.h, w.key, w.alpha, w.flags);
+            else SetLayeredWindowAttributes(w.h, 0, 255, LWA_ALPHA);
+        } else {
+            SetWindowLongPtrW(w.h, GWL_EXSTYLE, GetWindowLongPtrW(w.h, GWL_EXSTYLE) & ~(LONG_PTR)WS_EX_LAYERED);
+        }
+    }
+    g_snaps.clear();
+    g_guard_until = 0;
+}
+
 } // namespace
 
 void apple_uia_init(LogFn log) { g_log = log; }
@@ -522,6 +647,10 @@ bool apple_uia_seek(double target_s, double len_s)
 
 void apple_uia_tick()
 {
+    if (g_guard_until) {
+        if (GetTickCount64() >= g_guard_until) guard_end();
+        else guard_enforce();
+    }
     if (g_unlock_at && GetTickCount64() >= g_unlock_at) {
         g_unlock_at = 0;
         LockSetForegroundWindow(LSFW_UNLOCK);
@@ -554,41 +683,12 @@ bool apple_uia_seek_any(double target_s, double len_s)
                 rv->get_CurrentMaximum(&mx);
                 rv->get_CurrentMinimum(&mn);
                 const double frac = std::clamp(target_s / len_s, 0.0, 1.0);
-                // Moving the slider brings Apple Music forward: put its window and the game back after.
                 const HWND fg = GetForegroundWindow();
-                const bool was_min = IsIconic(h) != FALSE;
-                // While the game is in front it can stop other apps from taking the focus: do that
-                // around the slider move, so Apple Music can't jump in front of the game.
-                if (!g_unlock_at) {
-                    const BOOL locked = LockSetForegroundWindow(LSFW_LOCK);
-                    if (!g_said_lock) {
-                        g_said_lock = true;
-                        L("apple: focus lock during scrubbing: %s", locked ? "on" : "not available (the game isn't the foreground app)");
-                    }
-                    if (locked) g_unlock_at = GetTickCount64() + 1500;
-                } else {
-                    g_unlock_at = GetTickCount64() + 1500;
-                }
+                guard_begin(ws.pids, fg);
                 const HRESULT hr = rv->SetValue(mn + frac * (mx - mn));
-                for (int i = 0; i < 6; ++i) {
-                    Sleep(50);
-                    if (was_min && !IsIconic(h)) ShowWindow(h, SW_SHOWMINNOACTIVE);
-                    const HWND now_fg = GetForegroundWindow();
-                    if (fg && now_fg != fg) {
-                        const DWORD me = GetCurrentThreadId(), other = GetWindowThreadProcessId(now_fg, nullptr),
-                                    game = GetWindowThreadProcessId(fg, nullptr);
-                        AttachThreadInput(me, other, TRUE);
-                        AttachThreadInput(me, game, TRUE);
-                        SetForegroundWindow(fg);
-                        BringWindowToTop(fg);
-                        SetFocus(fg);
-                        AttachThreadInput(me, game, FALSE);
-                        AttachThreadInput(me, other, FALSE);
-                    }
-                }
+                guard_enforce();
                 ok = SUCCEEDED(hr);
-                L("apple: moved the progress slider to %.0f s: %s%s", target_s, ok ? "ok" : "refused",
-                  GetForegroundWindow() == fg ? "" : " (couldn't give the game focus back)");
+                L("apple: moved the progress slider to %.0f s: %s", target_s, ok ? "ok" : "refused");
                 rv->Release();
             }
             sl->Release();
