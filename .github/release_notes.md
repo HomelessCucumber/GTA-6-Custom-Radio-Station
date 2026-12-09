@@ -10,12 +10,18 @@ Play your own music (MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or
 
 ### 1.3.0 additions
 
+- **Your own logo on the radio wheel** (thanks to Switchbladd): put a square picture named `logo.png` (ideally 256x256; PNG, JPG, BMP, GIF or TIFF) in `plugins\gta6-custom-radio\` next to `radio.ini` and restart the game. Delete it to go back to the normal logo.
 - **In-game audio for Custom:** your files, YouTube and Spotify desktop can sound like the game's car radio, with direction, distance and muffling.
 - **World radios and speakers** can play Custom, with song info, a logo, progress and playback controls in supported speaker menus.
 - **Music-only Custom** in game-audio mode: no ads or talk, plus silencing for matching DJ intros and outros.
 - **Spotify desktop capture** on supported Windows builds, with automatic level balancing and a `spotify_boost` setting.
-- **Direct PlayStation input** for DualSense, DualSense Edge and DualShock 4, with controller-specific prompts and PlayStation button names in settings.
+- **Direct PlayStation input** for DualSense, DualSense Edge and DualShock 4 (thanks to Switchbladd), with PlayStation button names on screen and in settings.
 - **Directional sound in the mod's own player:** `game_sound=0` keeps the mod's output, with added playback from nearby world radios.
+
+**PlayStation button names:** with a DualSense, DualSense Edge or DualShock 4, the controls box shows
+Cross / Circle / Square / Triangle and L1 / R1 / L2 / R2 automatically. To always show them (for example
+with DSX or DS4Windows), open `radio.ini`, change `button_names=auto` to `button_names=playstation`, and
+restart the game. `button_names=xbox` always shows Xbox names.
 
 **Updating to 1.3.0:** Replace `gta6-custom-radio.asi`. Copy `custom-index.lsix` and `dj-index.lsix`
 to `plugins\gta6-custom-radio\` next to `radio.ini`. Keep your settings, music and YouTube links.

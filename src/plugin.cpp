@@ -88,6 +88,11 @@ void flush_log_to_host()
 }
 
 // ---- config ------------------------------------------------------------------------------
+// Apple Music source: still in testing, left out of release builds (1 = include it).
+#ifndef GTA6CR_APPLE_MUSIC
+#define GTA6CR_APPLE_MUSIC 0
+#endif
+
 struct Config {
     bool radio_off_mode = false;     // mode=radio_off
     bool wheel_mode = true;          // mode=wheel: Custom station on the radio wheel
@@ -147,7 +152,7 @@ struct Config {
     bool spotify = true;                              // "Spotify" source on Custom
     std::string spotify_player = "auto";              // auto | app | browser
     bool spotify_launch = true;
-    bool apple_music = true;                          // "Apple Music" source on Custom
+    bool apple_music = GTA6CR_APPLE_MUSIC != 0;       // "Apple Music" source on Custom
     std::string apple_music_player = "auto";
     bool apple_music_launch = true;
     float spotify_boost = 0.0f;                       // dB on top of Spotify's automatic level
@@ -295,6 +300,7 @@ const char kDefaultIni[] =
     "spotify_player=auto\n"
     "; 1 = start the Spotify app when you pick the Spotify source and no player is open\n"
     "spotify_launch=1\n"
+#if GTA6CR_APPLE_MUSIC
     ";\n"
     "; Apple Music: an \"Apple Music\" source that steers the Apple Music app or the web player\n"
     "; (music.apple.com) the same way. apple_music_player: auto (app first, else a browser), app, browser, or window (reads the\n"
@@ -303,6 +309,7 @@ const char kDefaultIni[] =
     "apple_music_player=auto\n"
     "; 1 = start the Apple Music app when you pick the source and no player is open\n"
     "apple_music_launch=1\n"
+#endif
     ";\n"
     "; With the Spotify app and game_sound=1, Spotify is heard through the game like your music (the app\n"
     "; itself is turned almost silent meanwhile) and brought to a normal music level automatically.\n"
@@ -484,7 +491,9 @@ Config load_config(const std::wstring& path)
         else if (k == "SPOTIFY") c.spotify = atoi(v.c_str()) != 0;
         else if (k == "SPOTIFY_PLAYER") { c.spotify_player = v; for (auto& ch : c.spotify_player) ch = (char)tolower((unsigned char)ch); }
         else if (k == "SPOTIFY_LAUNCH") c.spotify_launch = atoi(v.c_str()) != 0;
+#if GTA6CR_APPLE_MUSIC
         else if (k == "APPLE_MUSIC") c.apple_music = atoi(v.c_str()) != 0;
+#endif
         else if (k == "APPLE_MUSIC_PLAYER") { c.apple_music_player = v; for (auto& ch : c.apple_music_player) ch = (char)tolower((unsigned char)ch); }
         else if (k == "SPOTIFY_BOOST") c.spotify_boost = (float)atof(v.c_str());
         else if (k == "APPLE_MUSIC_LAUNCH") c.apple_music_launch = atoi(v.c_str()) != 0;

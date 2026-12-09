@@ -208,6 +208,42 @@ volume to full; the mod also tries to reset the desktop app's volume as the game
 - It needs Windows' media controls: when Spotify plays, the media box with the song should appear
   in quick settings. If it doesn't, see TROUBLESHOOTING.
 
+Your own logo
+-------------
+
+Custom can show your own picture on the radio wheel instead of a borrowed logo:
+
+1. Pick a picture: square works best (ideally 256x256). PNG, JPG, BMP, GIF and TIFF all work;
+   other sizes are resized automatically, and a non-square picture is stretched.
+2. Name it logo.png (for a JPG, rename it to logo.png anyway, or set custom_logo=logo.jpg in
+   radio.ini).
+3. Put it in the mod's folder, next to radio.ini:
+      <runner folder>\plugins\gta6-custom-radio\logo.png
+4. Restart the game. The logo is read once when the game starts, so changing it needs a restart.
+
+To go back to the normal logo, delete logo.png (or set custom_logo= to empty). No game files are
+changed. If the logo can't be applied, radio.log says why (lines starting with logo:) and Custom
+shows the Thrillbilly Mud Club Radio logo.
+
+PlayStation button names
+------------------------
+
+The controls box and the scrub hints can show PlayStation buttons (Cross, Circle, Square,
+Triangle, L1/R1, L2/R2) instead of Xbox ones (A, B, X, Y, LB/RB, LT/RT).
+
+- Automatic (default): a DualSense, DualSense Edge or DualShock 4 that the mod reads directly
+  shows PlayStation names; an Xbox-style controller shows Xbox names.
+- Always PlayStation, for example when DSX or DS4Windows makes your controller look like an
+  Xbox one:
+    1. Open plugins\gta6-custom-radio\radio.ini in Notepad.
+    2. Find the line button_names=auto and change it to button_names=playstation
+    3. Save the file and restart the game.
+- Always Xbox: button_names=xbox
+
+The buttons themselves stay the same, only their names change: Cross = A, Circle = B,
+Square = X, Triangle = Y, L1/R1 = LB/RB, L2/R2 = LT/RT. You can also write the PlayStation names
+when you change buttons in radio.ini, for example pad_next_track=R1+CROSS.
+
 SETTINGS (PLUGINS\GTA6-CUSTOM-RADIO\RADIO.INI)
 ------------------------------------
 

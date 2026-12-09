@@ -29,6 +29,7 @@ It runs on **VISE** by letilav0: https://github.com/letilav0/VISE
 | [letilav0](https://github.com/letilav0) | [VISE](https://github.com/letilav0/VISE): the script extender and SDK the mod runs on |
 | [kunaiss](https://github.com/kunaiss) | GTA6 Custom Radio: the PC/VISE port |
 | [gcardoso93](https://github.com/gcardoso93) | Song title and artist on the radio wheel, and the fix for a crash after loading a save |
+| [Switchbladd](https://github.com/Switchbladd) | Your own logo, in-game audio, world radios and speakers, Spotify through the game and direct PlayStation controller support |
 
 ---
 
@@ -78,6 +79,8 @@ The mod doesn't change any game files or saves; everything happens in memory whi
   (the game turns the radio off when you get out normally; double-tap the exit button to leave the
   engine and radio running).
 - **Speakers in the world** tuned to Custom play your music too; see [Through the game's own sound](#through-the-games-own-sound).
+- **Your own logo** on the wheel: drop a `logo.png` in the mod's folder; see [Your own logo](#your-own-logo).
+- **PlayStation button names** on screen: see [PlayStation button names](#playstation-button-names).
 - **Turning the car radio off** silences Custom too, and its buttons stop working until the radio is on again.
 - After you **load a save**, the game usually puts your car back on Custom by itself. If it doesn't,
   pick Custom on the wheel again.
@@ -217,15 +220,43 @@ reset the desktop app to full volume as the game closes.
 
 ### Your own logo
 
-Put a picture named `logo.png` in `plugins\gta6-custom-radio\` and restart the game: Custom shows it on
-the radio wheel instead of a borrowed logo. Nothing in the game's files is changed.
+Custom can show your own picture on the radio wheel instead of a borrowed logo:
 
-- Use a square picture, ideally 256x256. PNG, JPG, BMP, GIF and TIFF work; other sizes are resized to
-  256x256, and a non-square picture is stretched. Flat colours and bold shapes come out sharpest.
-- To use another file name, set `custom_logo` in `radio.ini`; leave it empty to turn the logo off.
-- The logo takes the slot of Thrillbilly Mud Club Radio, a hidden station, so no other station changes.
-- It's made for GTA VI 1.0.2.1. If it can't be applied, `radio.log` says why (lines starting with
-  `logo:`) and Custom shows the Thrillbilly logo.
+1. Pick a picture: **square** works best (ideally **256x256**). PNG, JPG, BMP, GIF and TIFF all work;
+   other sizes are resized automatically, and a non-square picture is stretched. Flat colours and bold
+   shapes come out sharpest.
+2. Name it **`logo.png`** (for a JPG, rename it to `logo.png` anyway, or set `custom_logo=logo.jpg` in
+   `radio.ini`).
+3. Put it in the mod's folder, next to `radio.ini`:
+
+   ```
+   <runner folder>\plugins\gta6-custom-radio\logo.png
+   ```
+
+4. **Restart the game.** The logo is read once when the game starts, so changing it needs a restart too.
+
+To go back to the normal logo, delete `logo.png` (or set `custom_logo=` to empty). Nothing in the
+game's files is changed: the logo takes the slot of Thrillbilly Mud Club Radio, a hidden station, so no
+other station changes. It's made for GTA VI 1.0.2.1; if it can't be applied, `radio.log` says why
+(lines starting with `logo:`) and Custom shows the Thrillbilly logo.
+
+### PlayStation button names
+
+The controls box and the scrub hints can show PlayStation buttons (Cross, Circle, Square, Triangle,
+L1 / R1, L2 / R2) instead of Xbox ones (A, B, X, Y, LB / RB, LT / RT).
+
+- **Automatic (default):** a DualSense, DualSense Edge or DualShock 4 that the mod reads directly shows
+  PlayStation names; an Xbox-style controller shows Xbox names.
+- **Always PlayStation**, for example when DSX or DS4Windows makes your controller look like an Xbox one:
+  1. Open `plugins\gta6-custom-radio\radio.ini` in Notepad.
+  2. Find the line `button_names=auto` and change it to **`button_names=playstation`**.
+  3. Save the file and restart the game.
+- **Always Xbox:** `button_names=xbox`.
+
+The buttons themselves stay the same, only their names change: Cross = A, Circle = B, Square = X,
+Triangle = Y, L1 / R1 = LB / RB, L2 / R2 = LT / RT. You can also write the PlayStation names when you
+change buttons in `radio.ini`, for example `pad_next_track=R1+CROSS` (see
+[Controller](#controller-xbox-and-playstation)).
 
 ---
 
