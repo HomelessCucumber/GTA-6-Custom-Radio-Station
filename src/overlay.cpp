@@ -1,0 +1,307 @@
+// overlay.cpp  --  the song progress bar under the radio wheel's song lines.
+//
+// Drawn in a small click-through, always-on-top layered window placed over the game window (the
+// same kind of overlay the VISE menu uses), so it needs no render hook and no other plugin.
+// Its own thread draws; the game tick only hands over the numbers with overlay_update().
+
+#include "overlay.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace fm {
+namespace {
+
+std::mutex g_mu;
+OverlayState g_state;
+std::thread g_thread;
+std::atomic<bool> g_quit{false};
+LogFn g_log = nullptr;
+
+BOOL CALLBACK find_game_window(HWND w, LPARAM out)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
+    wchar_t cls[64] = {};
+    GetClassNameW(w, cls, 64);
+    if (!wcscmp(cls, L"GTA6CR_Overlay")) return TRUE;
+    RECT r{};
+    GetClientRect(w, &r);
+    if (r.right - r.left < 320) return TRUE;
+    *reinterpret_cast<HWND*>(out) = w;
+    return FALSE;
+}
+
+std::string mmss(double t)
+{
+    const int s = std::max(0, (int)t);
+    char b[16];
+    snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60);
+    return b;
+}
+
+struct Canvas {
+    int w = 0, h = 0;
+    HDC dc = nullptr;
+    HBITMAP bmp = nullptr, old = nullptr;
+    uint32_t* px = nullptr;      // BGRA, premultiplied
+    HDC mdc = nullptr;           // text mask
+    HBITMAP mbmp = nullptr, mold = nullptr;
+    uint32_t* mask = nullptr;
+
+    void resize(int nw, int nh)
+    {
+        if (nw == w && nh == h) return;
+        free();
+        w = nw;
+        h = nh;
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        HDC screen = GetDC(nullptr);
+        dc = CreateCompatibleDC(screen);
+        bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, reinterpret_cast<void**>(&px), nullptr, 0);
+        old = (HBITMAP)SelectObject(dc, bmp);
+        mdc = CreateCompatibleDC(screen);
+        mbmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, reinterpret_cast<void**>(&mask), nullptr, 0);
+        mold = (HBITMAP)SelectObject(mdc, mbmp);
+        ReleaseDC(nullptr, screen);
+    }
+    void free()
+    {
+        if (dc) { SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc); }
+        if (mdc) { SelectObject(mdc, mold); DeleteObject(mbmp); DeleteDC(mdc); }
+        dc = mdc = nullptr;
+        px = mask = nullptr;
+        w = h = 0;
+    }
+};
+
+// Premultiplied "over" of color (r,g,b) with alpha a (0..1).
+inline void blend(uint32_t& d, float r, float g, float b, float a)
+{
+    if (a <= 0.f) return;
+    const float ia = 1.f - a;
+    const float db = (float)(d & 0xFF), dg = (float)((d >> 8) & 0xFF), dr = (float)((d >> 16) & 0xFF),
+                da = (float)(d >> 24);
+    const uint32_t ob = (uint32_t)std::lround(b * a * 255.f + db * ia);
+    const uint32_t og = (uint32_t)std::lround(g * a * 255.f + dg * ia);
+    const uint32_t orr = (uint32_t)std::lround(r * a * 255.f + dr * ia);
+    const uint32_t oa = (uint32_t)std::lround(a * 255.f + da * ia);
+    d = ob | og << 8 | orr << 16 | oa << 24;
+}
+
+// Anti-aliased capsule (rounded bar) along the segment (ax,ay)-(bx,by), radius rad, faded by k.
+void capsule(Canvas& c, float ax, float ay, float bx, float by, float rad, const uint8_t col[4], float k = 1.f)
+{
+    const float r = col[0] / 255.f, g = col[1] / 255.f, b = col[2] / 255.f, a = col[3] / 255.f * k;
+    const int ya = std::max(0, (int)(std::min(ay, by) - rad - 1)), yb = std::min(c.h - 1, (int)(std::max(ay, by) + rad + 1));
+    const int xa = std::max(0, (int)(std::min(ax, bx) - rad - 1)), xb = std::min(c.w - 1, (int)(std::max(ax, bx) + rad + 1));
+    const float dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    for (int y = ya; y <= yb; ++y) {
+        for (int x = xa; x <= xb; ++x) {
+            const float fx = x + 0.5f, fy = y + 0.5f;
+            const float t = len2 > 0 ? std::clamp(((fx - ax) * dx + (fy - ay) * dy) / len2, 0.f, 1.f) : 0.f;
+            const float d = std::hypot(fx - (ax + t * dx), fy - (ay + t * dy));
+            const float cov = std::clamp(rad + 0.5f - d, 0.f, 1.f);
+            if (cov > 0) blend(c.px[y * c.w + x], r, g, b, a * cov);
+        }
+    }
+}
+
+// Draws text through a grayscale mask (GDI can't write alpha): soft shadow, then white.
+void text(Canvas& c, HFONT font, const std::string& s, int x, int y, int align, float fade = 1.f)
+{
+    memset(c.mask, 0, (size_t)c.w * c.h * 4);
+    HGDIOBJ of = SelectObject(c.mdc, font);
+    SetBkMode(c.mdc, TRANSPARENT);
+    SetTextColor(c.mdc, RGB(255, 255, 255));
+    SIZE sz{};
+    GetTextExtentPoint32A(c.mdc, s.c_str(), (int)s.size(), &sz);
+    const int tw = (int)sz.cx, th = (int)sz.cy;
+    const int tx = align == 1 ? x - tw : align == 2 ? x - tw / 2 : x;
+    const int ty = y - th / 2;
+    TextOutA(c.mdc, tx, ty, s.c_str(), (int)s.size());
+    SelectObject(c.mdc, of);
+    const int sh = std::max(1, th / 14);   // shadow offset
+    for (int pass = 0; pass < 2; ++pass) {
+        const int ox = pass == 0 ? sh : 0, oy = pass == 0 ? sh : 0;
+        const float v = pass == 0 ? 0.f : 1.f, k = (pass == 0 ? 0.6f : 1.f) * fade;
+        for (int yy = std::max(0, ty); yy < std::min(c.h, ty + th); ++yy) {
+            const int dy = yy + oy;
+            if (dy < 0 || dy >= c.h) continue;
+            for (int xx = std::max(0, tx); xx < std::min(c.w, tx + tw); ++xx) {
+                const int dx = xx + ox;
+                if (dx < 0 || dx >= c.w) continue;
+                const uint32_t m = c.mask[yy * c.w + xx];
+                const uint32_t cov = std::max({m & 0xFF, (m >> 8) & 0xFF, (m >> 16) & 0xFF});
+                if (cov) blend(c.px[dy * c.w + dx], v, v, v, k * cov / 255.f);
+            }
+        }
+    }
+}
+
+LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m == WM_NCHITTEST) return HTTRANSPARENT;
+    return DefWindowProcW(h, m, w, l);
+}
+
+void run()
+{
+    // Pixel-exact positions regardless of the process DPI mode.
+    using SetCtxFn = DPI_AWARENESS_CONTEXT(WINAPI*)(DPI_AWARENESS_CONTEXT);
+    if (auto f = reinterpret_cast<SetCtxFn>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext")))
+        f(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = wndproc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"GTA6CR_Overlay";
+    RegisterClassW(&wc);
+    HWND wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                               wc.lpszClassName, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!wnd) {
+        if (g_log) g_log("bar: could not create the overlay window (%lu)", GetLastError());
+        return;
+    }
+    if (g_log) g_log("bar: overlay ready");
+
+    Canvas canvas;
+    HFONT font = nullptr;
+    int font_px = 0;
+    HWND game = nullptr;
+    bool visible = false;
+    std::string last_key;
+
+    while (!g_quit) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        Sleep(16);
+
+        OverlayState s;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            s = g_state;
+        }
+        if (!game || !IsWindow(game)) {
+            game = nullptr;
+            EnumWindows(find_game_window, reinterpret_cast<LPARAM>(&game));
+        }
+        DWORD fg_pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &fg_pid);
+        RECT rc{};
+        POINT org{0, 0};
+        const bool have = game && GetClientRect(game, &rc) && ClientToScreen(game, &org) && rc.right > 0 && rc.bottom > 0;
+        // Volume bar: fully visible for vol_hold_s after a change, then fades out over 0.5 s.
+        float vol_k = 0.f;
+        if (s.vol_ms) {
+            const float age = (GetTickCount64() - s.vol_ms) / 1000.f;
+            vol_k = age < s.vol_hold_s ? 1.f : std::max(0.f, 1.f - (age - s.vol_hold_s) / 0.5f);
+        }
+        const bool song = s.show && s.len_s > 0;
+        const bool show = (song || vol_k > 0) && have && !IsIconic(game) && fg_pid == GetCurrentProcessId();
+        if (!show) {
+            if (visible) { ShowWindow(wnd, SW_HIDE); visible = false; last_key.clear(); }
+            continue;
+        }
+
+        const int sw = rc.right, sh = rc.bottom;
+        const float bx = s.x * sw, by = s.y * sh, bw = s.w * sw, bh = std::max(3.f, s.h * sh);
+        const int fpx = std::max(12, (int)std::lround(sh * s.text_size));
+        if (fpx != font_px) {
+            if (font) DeleteObject(font);
+            font = CreateFontW(-fpx, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+                               ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Bahnschrift SemiBold Condensed");
+            font_px = fpx;
+        }
+        const float vh = std::max(40.f, s.vol_h * sh), vw = std::max(4.f, bh * 1.6f);
+        const float vgap = fpx * 0.9f;                       // song bar -> volume bar
+        const int pad = fpx * 4;                             // room for the times on both sides
+        const int top = fpx;                                 // room above the song bar
+        const int ww = (int)std::ceil(bw) + pad * 2;
+        const int wh = top + (int)std::ceil(bh + vgap + vh) + fpx * 2;
+        const int wx = org.x + (int)std::floor(bx) - pad, wy = org.y + (int)std::floor(by) - top;
+
+        // Redraw only when something visible changed.
+        const double pos = song ? std::clamp(s.pos_s, 0.0, s.len_s) : 0.0;
+        const int fill_px = song ? (int)std::lround(bw * pos / s.len_s) : 0;
+        const int vol_a = (int)(vol_k * 32);
+        char key[200];
+        snprintf(key, sizeof key, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%08x%08x", wx, wy, ww, wh, song, fill_px, (int)pos,
+                 (int)s.len_s, s.vol, vol_a, *reinterpret_cast<const uint32_t*>(s.fill),
+                 *reinterpret_cast<const uint32_t*>(s.back));
+        if (key != last_key) {
+            last_key = key;
+            canvas.resize(ww, wh);
+            memset(canvas.px, 0, (size_t)ww * wh * 4);
+            const float x0 = (float)pad, cy = top + bh / 2.f, rad = bh / 2.f;
+            if (song) {
+                capsule(canvas, x0 + rad, cy, x0 + bw - rad, cy, rad, s.back);
+                if (fill_px > 0) capsule(canvas, x0 + rad, cy, x0 + std::max((float)fill_px, bh) - rad, cy, rad, s.fill);
+                const int gap = std::max(6, fpx / 2);
+                text(canvas, font, mmss(pos), (int)x0 - gap, (int)cy, 1);
+                text(canvas, font, mmss(s.len_s), (int)(x0 + bw) + gap, (int)cy, 0);
+            }
+            if (vol_a > 0) {
+                const float k = vol_a / 32.f, vr = vw / 2.f;
+                const float vx = x0 + bw / 2.f, vtop = top + bh + vgap, vbot = vtop + vh;
+                capsule(canvas, vx, vtop + vr, vx, vbot - vr, vr, s.back, k);
+                const float fh = vh * std::clamp(s.vol, 0, 100) / 100.f;
+                if (fh > 0) capsule(canvas, vx, vbot - std::max(fh, vw) + vr, vx, vbot - vr, vr, s.fill, k);
+                text(canvas, font, std::to_string(s.vol), (int)vx, (int)(vbot + fpx * 0.9f), 2, k);
+            }
+
+            POINT dst{wx, wy}, src{0, 0};
+            SIZE size{ww, wh};
+            BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+            HDC screen = GetDC(nullptr);
+            UpdateLayeredWindow(wnd, screen, &dst, &size, canvas.dc, &src, 0, &bf, ULW_ALPHA);
+            ReleaseDC(nullptr, screen);
+        }
+        if (!visible) {
+            SetWindowPos(wnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            visible = true;
+        }
+    }
+    canvas.free();
+    if (font) DeleteObject(font);
+    DestroyWindow(wnd);
+}
+
+} // namespace
+
+void overlay_start(LogFn log)
+{
+    if (g_thread.joinable()) return;
+    g_log = log;
+    g_quit = false;
+    g_thread = std::thread(run);
+}
+
+void overlay_stop()
+{
+    g_quit = true;
+    if (g_thread.joinable()) g_thread.join();
+}
+
+void overlay_update(const OverlayState& s)
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_state = s;
+}
+
+} // namespace fm

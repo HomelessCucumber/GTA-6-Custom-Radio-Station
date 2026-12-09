@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -69,3 +69,17 @@ jobs:
           fi
           gh release create "$VER" dist/GTA6-Custom-Radio.zip --target "$GITHUB_SHA" \
             --title "GTA6 Custom Radio $VER" --notes-file .github/release_notes.md
+
+      # Test builds from dev: plugin saved to the test-build branch (fetchable with git).
+      - name: Publish test build (dev only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        shell: bash
+        run: |
+          mkdir pub
+          cp dist/GTA6-Custom-Radio/plugins/gta6-custom-radio.asi pub/
+          cd pub
+          git init -q
+          git checkout -q -b test-build
+          git add gta6-custom-radio.asi
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "test build from ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" test-build

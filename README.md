@@ -27,6 +27,7 @@ It runs on **VISE** by letilav0: https://github.com/letilav0/VISE
 | [mastersword64](https://github.com/mastersword64) | [GTA6-FM](https://github.com/mastersword64/GTA6-FM): the original PS5 mod this is built on |
 | [letilav0](https://github.com/letilav0) | [VISE](https://github.com/letilav0/VISE): the script extender and SDK the mod runs on |
 | [kunaiss](https://github.com/kunaiss) | GTA6 Custom Radio: the PC/VISE port |
+| [gcardoso93](https://github.com/gcardoso93) | Song title and artist on the radio wheel, and the fix for a crash after loading a save |
 
 ---
 
@@ -67,10 +68,12 @@ The mod doesn't change any game files or saves; everything happens in memory whi
 ## How to use
 
 - **Pick Custom on the radio wheel** in any car to hear your music. Pick another station to switch back.
-- Custom **pauses** when you pause the game, get out of the car or switch away from the game window,
-  and resumes where it left off.
-- After you **load a save**, your car goes back to Custom if that was your last choice.
-- The music only plays while you're in a vehicle.
+- Custom **pauses** when you pause the game or switch away from the game window, and resumes where
+  it left off.
+- **Getting out of the car:** the music now stays on and fades with distance, like the game's radio.
+- **Turning the car radio off** silences Custom too, and its buttons stop working until the radio is on again.
+- After you **load a save**, the game usually puts your car back on Custom by itself. If it doesn't,
+  pick Custom on the wheel again.
 
 ### Controls (defaults)
 
@@ -79,16 +82,50 @@ The mod doesn't change any game files or saves; everything happens in memory whi
 | Next song | RB + A | End |
 | Previous song (restarts the song if more than 3 s in) | RB + B | Home |
 | Pause / play | RB + X | Pause |
-| Volume up / down | (not set) | `]` / `[` |
+| Scrub forward / back | Hold D-pad Left, then RT / LT | (not set) |
+| Volume up / down, with the radio wheel open | Y / B | |
+| Custom volume up / down | (not set) | `]` / `[` |
 | Custom on / off without the wheel | (not set) | F8 |
 
-The song and pause buttons only work while Custom is playing, so they don't get in the way of the
-game's own controls.
+The song, pause and scrub buttons only work while Custom is playing, so they don't get in the way of
+the game's own controls.
+
+**Scrubbing:** hold **D-pad Left**, then press **RT** to go forward or **LT** to go back. A half press
+moves 1 second at a time, for precise seeking; a full press moves 5 seconds at a time. Keep the
+trigger held to keep moving.
+
+**Volume on the radio wheel:** while the radio wheel is open, **Y** turns the volume up and **B**
+turns it down, 5 at a time (hold to keep going). It works on every station:
+
+- On **Custom** it changes Custom's volume.
+- On any **game station** it changes the volume of the game's radio stations, separately from the
+  game's own Media volume setting (TV and other sounds aren't affected).
+
+Volume uses Y / B because **A** on the radio wheel is the game's own "Turn Off" button. Both volumes go
+back to their starting values (`volume` and `game_radio_volume`) when the game restarts.
+
+### On the radio wheel
+
+- **Song title and artist:** shown under the station name while Custom plays, and they change as soon as
+  the song changes.
+- **Progress bar:** an orange bar under the song info, with your place in the song on the left and the
+  song's length on the right. It moves as the song plays and when you scrub. It only shows while the
+  radio wheel is open on Custom.
+- **Volume bar:** a vertical bar under the progress bar shows the volume while you change it with Y / B,
+  and fades away after a couple of seconds.
+
+The progress and volume bars are drawn in a small see-through window over the game, so the game has to
+run **borderless or windowed**. In exclusive fullscreen, Windows may hide them.
 
 ### Your music
 
 Custom plays the music files in `plugins\gta6-custom-radio\music\` (MP3, FLAC, WAV, OGG).
 Sub-folders are scanned too. Restart the game after adding music, because the folder is read at startup.
+
+Song names come from the files' own tags (ID3 in MP3, Vorbis comments in FLAC and OGG, INFO or ID3
+in WAV) and show as **Artist - Title**. A file without tags shows its file name instead. The song
+playing on Custom is shown on the radio wheel under the station name, on the wheel's own title and
+artist lines like the game's stations (see `song_lines`), and written to `radio.log`.
 
 ---
 
@@ -107,9 +144,40 @@ with `;` are comments.
 | `volume` | `35` | Starting volume, `0`-`100`. |
 | `shuffle` | `1` | `1` = play Local Music in random order (each song once before any repeats), `0` = folder order. |
 | `pause_when_unfocused` | `1` | `1` = pause when you switch away from the game window. |
+| `play_outside_car` | `1` | `1` = Custom stays on after you get out of the car and fades with distance. |
+| `outside_range` | `35` | How far away (metres) Custom can still be heard from the car. |
+| `outside_volume` | `0.7` | Volume just outside the car, `0`-`1`. |
 | `mute_game_radio` | `1` | `1` = turn the car's own radio volume down while Custom plays. Not needed in `wheel` mode, since Custom has no songs of its own; set `0` if a car's radio ever stays quieter than usual. |
 | `silence_clone` | `1` | `1` = Custom has no game songs of its own, so only your music plays. Leave on. |
+| `song_lines` | `1` | `1` = show the song title and artist on the radio wheel's own song lines (the smaller text under the station name), like the game's stations. Needs `custom_text=1`. |
+| `show_song` | `1` | `1` = also put the song in Custom's name on the wheel, as `wheel_text` says. Needs `custom_text=1`. |
+| `wheel_text` | `"{station}"` | Custom's name on the wheel while a song plays. `{station}` = `station_name`, `{title}` and `{artist}` come from the file's tags, `{song}` = `Artist - Title`, `~n~` starts a new line. With `song_lines=0`, try `"{station} \| {song}"` or `"{station}~n~{title}~n~{artist}"`. |
+| `song_max_chars` | `40` | Longest title, artist or song on the wheel, in characters; longer names end in `...`. `0` = no limit. |
 | `custom_text` | `1` | `1` = Custom has its own name. `0` = safe mode: Custom shows a hidden station's name instead (use only if the game has trouble loading). |
+
+### Radio wheel
+
+| Setting | Default | What it does |
+| :--- | :--- | :--- |
+| `song_bar` | `1` | `1` = show the progress bar under the song info while the wheel is open. |
+| `bar_x`, `bar_y` | `0.4490`, `0.2800` | Where the progress bar starts, as a fraction of the game window (`0.5` = middle). |
+| `bar_width`, `bar_height` | `0.0940`, `0.0042` | Size of the progress bar, as a fraction of the game window. |
+| `bar_text` | `0.0190` | Height of the times next to the bar, as a fraction of the window height. |
+| `bar_color` | `FF8C00` | Colour of the bar, `RRGGBB` (or `RRGGBBAA`). |
+| `wheel_volume` | `1` | `1` = Y / B change the volume while the radio wheel is open. |
+| `pad_wheel_vol_up`, `pad_wheel_vol_down` | `Y`, `B` | The volume buttons on the wheel. Avoid `A` (the game's "Turn Off"). |
+| `volume_step` | `5` | How much each press changes the volume. |
+| `game_radio_volume` | `100` | Starting volume of the game's radio stations, `0`-`100`. |
+| `vol_bar_height` | `0.085` | Height of the volume bar, as a fraction of the window height. |
+| `vol_bar_seconds` | `2` | How long the volume bar stays after the last press before it fades. |
+
+### Scrubbing
+
+| Setting | Default | What it does |
+| :--- | :--- | :--- |
+| `pad_scrub_hold` | `LEFT` | Button to hold while pressing RT / LT to scrub. |
+| `scrub_step_seconds` | `5` | Seconds per step at full trigger press (a half press is always 1 second). |
+| `key_scrub_fwd`, `key_scrub_back` | (empty) | Keyboard keys for scrubbing (held keys repeat), e.g. `0x27` / `0x25` for the arrow keys. |
 
 ### Keyboard
 
@@ -125,7 +193,6 @@ a letter or digit, `[` `]` `-` `=` `,`, or a key code like `0x77`. Leave empty t
 | `key_vol_down` | `[` | Volume down |
 | `key_shuffle` | (empty) | Shuffle on / off |
 | `key_toggle` | `F8` | Custom on / off (mainly for `hotkey` mode) |
-| `key_probe` | `F7` | Diagnostics: write radio-wheel details to `radio.log` |
 
 ### Controller (Xbox / XInput)
 
@@ -141,7 +208,6 @@ Values: buttons joined with `+`: `RB` `LB` `A` `B` `X` `Y` `UP` `DOWN` `LEFT` `R
 | `pad_vol_down` | (empty) | Volume down |
 | `pad_shuffle` | (empty) | Shuffle on / off |
 | `pad_toggle` | (empty) | Custom on / off (mainly for `hotkey` mode) |
-| `pad_probe` | `RB+BACK` | Diagnostics: write radio-wheel details to `radio.log` |
 
 ---
 
@@ -158,14 +224,21 @@ Values: buttons joined with `+`: `RB` `LB` `A` `B` `X` `Y` `UP` `DOWN` `LEFT` `R
 - **The game stays on a black screen while loading:** set `custom_text=0` in `radio.ini`.
 - **No music:** make sure `music\` has supported files (the first line of `radio.log` says how many were found).
 - **A song plays under your music:** check that `silence_clone=1`.
-- **Saves:** with the mod installed, a save made on Custom loads back onto Custom. Without the mod, the game
-  most likely just picks a normal station for that car. To be safe, switch to a normal station before saving.
+- **The progress bar doesn't show:** run the game borderless or windowed. If it shows in the wrong place,
+  move it with `bar_x` and `bar_y`.
+- **Saves:** with the mod installed, a save made on Custom usually loads back onto Custom; if not, pick it on
+  the wheel. Without the mod, the game most likely just picks a normal station for that car. To be safe,
+  switch to a normal station before saving.
 
 ## Technical notes
 
 - No game files are modified. The mod runs entirely in memory through VISE.
-- It hooks two game functions, the text lookup and the audio data lookup. Both hooks only answer for Custom's
-  own name and hand every other lookup straight back to the game.
+- It hooks five game functions: the text lookup, the audio data lookup, the two functions the radio wheel
+  asks for a station's song and artist text, and the function that turns the volume settings into the audio
+  mixer's levels (only the radio's level is changed, and only while you've turned the game stations down).
+  The others only answer for Custom and hand every other request straight back to the game.
+- The progress and volume bars are drawn in the mod's own click-through window on top of the game window;
+  nothing is drawn into the game itself.
 - Custom is a copy of a station in the mod's own memory, with its songs removed. The game's real stations
   aren't modified.
 - Built for GTA VI 1.0.2.1 only. If the game functions aren't where the mod expects, it turns those

@@ -1,7 +1,20 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 Play your own music (MP3, FLAC, WAV, OGG) on it.
 
+### New in 1.1.0
+- **Song title and artist** on the radio wheel, from your files' tags (thanks to gcardoso93).
+- **Progress bar** under the song info while the wheel is open, with your place in the song and its length.
+- **Scrubbing:** hold D-pad Left, then RT / LT (half press = 1 s steps, full press = 5 s).
+- **Volume on the radio wheel:** Y / B with the wheel open, for Custom and for the game's stations
+  (separate from the Media volume setting), with a volume bar that fades out.
+- Getting out of the car: the music now stays on and fades with distance, like the game's radio.
+- Custom stays silent while the car radio is turned off.
+- Fixed a crash after loading a save (thanks to gcardoso93).
+
+The progress and volume bars need the game in borderless or windowed mode.
+
 **Install:** unzip, then copy the `plugins` folder into the folder that holds your runner `.exe`
-(for Larp that's `Larp\bin\`). Full instructions and every setting are in `README.txt`.
+(for Larp that's `Larp\bin\`). **Updating:** replace `gta6-custom-radio.asi`; new settings are added
+to your `radio.ini` automatically. Full instructions and every setting are in `README.txt`.
 
 Built on [GTA6-FM](https://github.com/mastersword64/GTA6-FM) by mastersword64. Runs on [VISE](https://github.com/letilav0/VISE).

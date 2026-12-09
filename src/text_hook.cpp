@@ -20,6 +20,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 namespace fm {
 namespace {
@@ -32,17 +33,88 @@ DictLookupFn g_orig = nullptr;
 std::atomic<void*> g_template{nullptr};   // a real text object (for the template label)
 std::atomic<void*> g_fake{nullptr};       // our object for kCustomLabel
 uint32_t g_template_label = 0;
-uint8_t* g_mem = nullptr;                 // fake object at +0, name at +0x400
+// g_mem layout: +0x000 Custom's name object, +0x020 song title object, +0x030 artist object,
+// +0x400 / +0x800 name buffers, +0x1000 trampoline, +0x2000 / +0x2400 title buffers,
+// +0x2800 / +0x2C00 artist buffers. Each text object is {vtable, text pointer}; the pointer is
+// switched between its two buffers so a reader on another thread never sees half-written text.
+uint8_t* g_mem = nullptr;
 bool g_installed = false;
+int g_kind = 0;                           // 1 = UTF-8, 2 = UTF-16 (as the template uses)
+int g_active = 0;                         // which name buffer the fake object points at
+
+constexpr size_t kMemSize = 0x4000;
+constexpr size_t kNameBuf[2] = {0x400, 0x800};   // two 0x400-byte buffers (trampoline is at +0x1000)
+
+// The wheel's song lines: labels joaat("<id>S") / joaat("<id>A") for a made-up text id that changes
+// with every song (so the wheel never keeps stale text). 0 = no label.
+constexpr uint32_t kSongTextIdBase = 9900000;
+struct SongText {
+    size_t obj;
+    size_t buf[2];
+    int active;
+    std::atomic<uint32_t> label;
+};
+SongText g_song[2] = {{0x20, {0x2000, 0x2400}, 0, {0}}, {0x30, {0x2800, 0x2C00}, 0, {0}}};   // title, artist
+std::atomic<bool> g_song_ready{false};
+uint32_t g_song_n = 0;
+
+// Writes text into a 0x400-byte buffer in the template's encoding. Returns false if it can't be encoded.
+bool write_text(uint8_t* str, const std::string& text)
+{
+    memset(str, 0, 0x400);
+    if (g_kind == 1) {
+        size_t n = text.size() < 0x3FF ? text.size() : 0x3FF;
+        while (n > 0 && n < text.size() && ((unsigned char)text[n] & 0xC0) == 0x80) --n;   // whole characters only
+        memcpy(str, text.data(), n);
+        return true;
+    }
+    const int n = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, reinterpret_cast<wchar_t*>(str), 0x1FF);
+    if (n <= 0) {
+        // Too long for the buffer: take the longest prefix that fits.
+        std::wstring w(text.size() + 1, L'\0');
+        const int m = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, w.data(), (int)w.size());
+        if (m <= 0) return false;
+        wchar_t* ws = reinterpret_cast<wchar_t*>(str);
+        wcsncpy(ws, w.c_str(), 0x1FE);
+        ws[0x1FE] = 0;   // the failed call may have left bytes here
+    }
+    return true;
+}
+
+// "Open": the radio wheel asks for this prompt every frame while it is on screen (song bar signal).
+constexpr uint32_t kWheelOpenLabel = 0x6CE078BDu;
+std::atomic<unsigned long long> g_open_ms{0};
 
 void* __fastcall detour(uint32_t dict, uint32_t hash)
 {
+    if (hash == kWheelOpenLabel) g_open_ms.store(GetTickCount64(), std::memory_order_relaxed);
     if (hash == kCustomLabel) {
         if (void* f = g_fake.load()) return f;
+    }
+    if (g_song_ready.load(std::memory_order_acquire)) {
+        for (const SongText& s : g_song) {
+            if (hash && hash == s.label.load(std::memory_order_acquire)) return g_mem + s.obj;
+        }
     }
     void* r = g_orig(dict, hash);
     if (r && hash == g_template_label && !g_template.load()) g_template = r;
     return r;
+}
+
+uint32_t joaat(const char* s)
+{
+    uint32_t h = 0;
+    for (; *s; ++s) {
+        char c = *s;
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        h += (uint8_t)c;
+        h += h << 10;
+        h ^= h >> 6;
+    }
+    h += h << 3;
+    h ^= h >> 11;
+    h += h << 15;
+    return h;
 }
 
 bool rd(uintptr_t a, void* out, size_t n)
@@ -88,7 +160,7 @@ bool text_hook_install(LogFn L, uint32_t template_label)
         return false;
     }
     g_template_label = template_label;
-    g_mem = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x2000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    g_mem = static_cast<uint8_t*>(VirtualAlloc(nullptr, kMemSize, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
     if (!g_mem) { L("text: alloc failed"); return false; }
 
     // Trampoline: the 14 original bytes, then jmp [rip] back to target+14.
@@ -118,7 +190,11 @@ bool text_hook_install(LogFn L, uint32_t template_label)
 
 bool text_hook_have_template() { return g_template.load() != nullptr; }
 bool text_hook_ready() { return g_fake.load() != nullptr; }
-void text_hook_disable() { g_fake = nullptr; }
+void text_hook_disable()
+{
+    g_song_ready = false;
+    g_fake = nullptr;
+}
 
 bool text_hook_build(LogFn L, const std::string& name)
 {
@@ -145,20 +221,66 @@ bool text_hook_build(LogFn L, const std::string& name)
     L("text: template text at +%02X (%s): \"%s\"", field, kind == 1 ? "UTF-8" : "UTF-16", preview);
 
     uint8_t* fake = g_mem;
-    uint8_t* str = g_mem + 0x400;
     memset(g_mem, 0, 0x1000);
     memcpy(fake, obj, 0x10);   // vtable + text pointer only
-    if (kind == 1) {
-        strncpy(reinterpret_cast<char*>(str), name.c_str(), 0x3FF);
-    } else {
-        const int n = MultiByteToWideChar(CP_UTF8, 0, name.c_str(), -1, reinterpret_cast<wchar_t*>(str), 0x1FF);
-        if (n <= 0) return false;
-    }
-    const uint64_t sp = (uint64_t)(uintptr_t)str;
+    g_kind = kind;
+    g_active = 0;
+    if (!write_text(g_mem + kNameBuf[0], name)) return false;
+    const uint64_t sp = (uint64_t)(uintptr_t)(g_mem + kNameBuf[0]);
     memcpy(fake + field, &sp, 8);
+    // The song title / artist objects: same model, each pointing at its first (empty) buffer.
+    for (SongText& s : g_song) {
+        memcpy(g_mem + s.obj, obj, 0x10);
+        memset(g_mem + s.buf[0], 0, 0x400);
+        const uint64_t bp = (uint64_t)(uintptr_t)(g_mem + s.buf[0]);
+        memcpy(g_mem + s.obj + field, &bp, 8);
+        s.active = 0;
+        s.label = 0;
+    }
+    g_song_ready.store(true, std::memory_order_release);
     g_fake = fake;
     L("text: Custom label %08X now reads \"%s\"", kCustomLabel, name.c_str());
     return true;
 }
+
+bool text_hook_set(const std::string& text)
+{
+    if (!g_fake.load() || !g_kind || text.empty()) return false;
+    // Fill the buffer the game is NOT reading, then switch the text pointer in one aligned
+    // 8-byte store, so a lookup on another thread sees either the old or the new name.
+    const int next = g_active ^ 1;
+    if (!write_text(g_mem + kNameBuf[next], text)) return false;
+    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_mem + 8), (LONG64)(uintptr_t)(g_mem + kNameBuf[next]));
+    g_active = next;
+    return true;
+}
+
+bool text_hook_set_song(const std::string& title, const std::string& artist)
+{
+    if (!g_fake.load() || !g_kind || !g_song_ready.load()) return false;
+    const uint32_t id = kSongTextIdBase + (g_song_n++ % 10000);
+    const std::string* text[2] = {&title, &artist};
+    for (int i = 0; i < 2; ++i) {
+        SongText& s = g_song[i];
+        if (text[i]->empty()) { s.label.store(0, std::memory_order_release); continue; }
+        // Fill the buffer the game is not reading, switch the pointer, then publish the new label.
+        const int next = s.active ^ 1;
+        if (!write_text(g_mem + s.buf[next], *text[i])) { s.label.store(0, std::memory_order_release); continue; }
+        InterlockedExchange64(reinterpret_cast<volatile LONG64*>(g_mem + s.obj + 8), (LONG64)(uintptr_t)(g_mem + s.buf[next]));
+        s.active = next;
+        char b[16];
+        snprintf(b, sizeof b, "%u%c", id, i == 0 ? 'S' : 'A');
+        s.label.store(joaat(b), std::memory_order_release);
+    }
+    return true;
+}
+
+uint32_t text_hook_song_label(bool artist)
+{
+    if (!g_fake.load(std::memory_order_relaxed)) return 0;
+    return g_song[artist ? 1 : 0].label.load(std::memory_order_acquire);
+}
+
+unsigned long long text_hook_wheel_open_ms() { return g_open_ms.load(); }
 
 } // namespace fm
