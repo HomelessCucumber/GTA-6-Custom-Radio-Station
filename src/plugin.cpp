@@ -97,7 +97,7 @@ struct Config {
     std::string wheel_text = "{station}";   // Custom's wheel label while a song plays
     int  song_max_chars = 40;            // longest title / artist / song text on the wheel (0 = no limit)
     int  key_toggle = VK_F8, key_pause = VK_PAUSE, key_next = 0, key_prev = 0;
-    int  key_next_track = VK_END, key_prev_track = VK_HOME, key_probe = VK_F7;
+    int  key_next_track = VK_END, key_prev_track = VK_HOME;
     int  key_vol_up = VK_OEM_6, key_vol_down = VK_OEM_4;
     WORD pad_toggle = 0;   // not needed in wheel mode
     WORD pad_pause = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_X;
@@ -105,7 +105,6 @@ struct Config {
     WORD pad_prev_track = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_B;
     WORD pad_next = 0;   // music sources: only Local Music now
     WORD pad_prev = 0;
-    WORD pad_probe = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_BACK;
     WORD pad_vol_up = 0, pad_vol_down = 0, pad_shuffle = 0;
     WORD pad_scrub_hold = XINPUT_GAMEPAD_DPAD_LEFT;   // hold this, then RT/LT scrub
     int  scrub_step = 5;                              // seconds per step
@@ -140,7 +139,7 @@ const char kDefaultIni[] =
     "; 1 = give Custom its own name via a text hook (0 = safe mode, borrows a hidden station's name)\n"
     "custom_text=1\n"
     "; wheel mode: logo. 0 = default, or 1-22 = use the logo of that station on the wheel\n"
-    "; (numbered clockwise in the order the game lists them; see radio.log after a probe)\n"
+    "; (numbered in the order the game lists its stations; try a few)\n"
     "station_icon=0\n"
     "; silence the car's own radio while Custom is on\n"
     "mute_game_radio=1\n"
@@ -168,8 +167,6 @@ const char kDefaultIni[] =
     "key_prev_track=HOME\n"
     "key_vol_up=]\n"
     "key_vol_down=[\n"
-    "; radio wheel probe (read-only, writes results to radio.log)\n"
-    "key_probe=F7\n"
     ";\n"
     "; Controller (XInput): RB LB A B X Y UP DOWN LEFT RIGHT BACK START LS RS joined with +\n"
 "; (toggle is only needed in hotkey mode, e.g. pad_toggle=LB+B)\n"
@@ -177,7 +174,6 @@ const char kDefaultIni[] =
     "pad_pause=RB+X\n"
     "pad_next_track=RB+A\n"
     "pad_prev_track=RB+B\n"
-    "pad_probe=RB+BACK\n"
     "; volume / shuffle on the controller (empty = not bound), e.g. LB+RIGHT\n"
     "pad_vol_up=\n"
     "pad_vol_down=\n"
@@ -210,7 +206,7 @@ const char kDefaultIni[] =
     "pad_wheel_vol_up=Y\n"
     "pad_wheel_vol_down=B\n"
     "volume_step=5\n"
-    "; game stations' volume, 0-100 (changed in game with the D-pad; this is the start value)\n"
+    "; game stations' volume, 0-100 (changed in game with Y/B on the wheel; this is the start value)\n"
     "game_radio_volume=100\n"
     "vol_bar_height=0.085\n"
     "vol_bar_seconds=2\n"
@@ -381,7 +377,6 @@ Config load_config(const std::wstring& path)
         else if (k == "KEY_PAUSE") c.key_pause = parse_key(v);
         else if (k == "KEY_NEXT_TRACK" || k == "KEY_SKIP") c.key_next_track = parse_key(v);
         else if (k == "KEY_PREV_TRACK") c.key_prev_track = parse_key(v);
-        else if (k == "KEY_PROBE") c.key_probe = parse_key(v);
         else if (k == "KEY_VOL_UP") c.key_vol_up = parse_key(v);
         else if (k == "KEY_VOL_DOWN") c.key_vol_down = parse_key(v);
         else if (k == "PAD_TOGGLE") c.pad_toggle = parse_pad(v);
@@ -390,7 +385,6 @@ Config load_config(const std::wstring& path)
         else if (k == "PAD_PAUSE") c.pad_pause = parse_pad(v);
         else if (k == "PAD_NEXT_TRACK" || k == "PAD_SKIP") c.pad_next_track = parse_pad(v);
         else if (k == "PAD_PREV_TRACK") c.pad_prev_track = parse_pad(v);
-        else if (k == "PAD_PROBE") c.pad_probe = parse_pad(v);
         else if (k == "PAD_VOL_UP") c.pad_vol_up = parse_pad(v);
         else if (k == "PAD_VOL_DOWN") c.pad_vol_down = parse_pad(v);
         else if (k == "PAD_SHUFFLE") c.pad_shuffle = parse_pad(v);
@@ -719,7 +713,6 @@ void VISE_CALL on_tick(void*, double dt)
     const bool k_pause = g_keys.pressed(g_cfg.key_pause, focused) || pad_combo(g_cfg.pad_pause);
     const bool k_ntrack = g_keys.pressed(g_cfg.key_next_track, focused) || pad_combo(g_cfg.pad_next_track);
     const bool k_ptrack = g_keys.pressed(g_cfg.key_prev_track, focused) || pad_combo(g_cfg.pad_prev_track);
-    const bool k_probe = g_keys.pressed(g_cfg.key_probe, focused) || pad_combo(g_cfg.pad_probe);
     const bool k_up = g_keys.pressed(g_cfg.key_vol_up, focused) || pad_combo(g_cfg.pad_vol_up);
     const bool k_down = g_keys.pressed(g_cfg.key_vol_down, focused) || pad_combo(g_cfg.pad_vol_down);
     const bool k_shuffle = g_keys.pressed(g_cfg.key_shuffle, focused) || pad_combo(g_cfg.pad_shuffle);
@@ -763,16 +756,6 @@ void VISE_CALL on_tick(void*, double dt)
     if (k_pause && custom_selected_prev) { g_user_paused = !g_user_paused; logf("custom-radio: %s", g_user_paused ? "paused" : "playing"); }
     if (k_ntrack && custom_selected_prev) { g_engine.next_track(); logf("custom-radio: next track"); }
     if (k_ptrack && custom_selected_prev) { g_engine.prev_track(); logf("custom-radio: previous track"); }
-    if (k_probe) {
-        fm::ProbeInput pi;
-        pi.cur_hash = inv.call<uint32_t>(N::AUDIO::_GET_PLAYER_RADIO_STATION_HASH);
-        pi.cur_index = inv.call<int32_t>(N::AUDIO::GET_PLAYER_RADIO_STATION_INDEX);
-        pi.radio_on = inv.call<bool>(N::AUDIO::_GET_LOCAL_PLAYER_RADIO_IS_ON);
-        pi.unlocked = inv.call<int32_t>(N::AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS);
-        for (int32_t i = 0; i < pi.unlocked && i < 128; ++i)
-            pi.hashes.push_back(inv.call<uint32_t>(N::AUDIO::GET_RADIO_STATION_NAME, i));
-        fm::run_wheel_probe(pi, &logf);
-    }
     if (k_up) { g_engine.change_volume(5); logf("custom-radio: volume %d", g_engine.volume()); }
     if (k_down) { g_engine.change_volume(-5); logf("custom-radio: volume %d", g_engine.volume()); }
 
@@ -1055,7 +1038,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 {
     const vise::Host api(host);
     if (const auto status = api.check(); status != VISE_OK) return status;
-    if (const auto status = vise::fill_info(info, "gta6-custom-radio", "1.0.0", "based on GTA6-FM by mastersword64"); status != VISE_OK)
+    if (const auto status = vise::fill_info(info, "gta6-custom-radio", "1.1.0", "based on GTA6-FM by mastersword64"); status != VISE_OK)
         return status;
     g_host = api;
 
@@ -1127,7 +1110,6 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         logf("custom-radio: ready. %s", g_cfg.wheel_mode ? "Pick Custom on the radio wheel in a vehicle (F8 also toggles)."
                                    : g_cfg.radio_off_mode ? "Set the radio wheel to OFF in a vehicle to hear Custom."
                                    : "In a vehicle press the toggle key (default F8).");
-        logf("custom-radio: radio wheel probe: in a vehicle with the radio on a station, press F7 / RB+Back");
     }
     flush_log_to_host();
     return VISE_OK;
