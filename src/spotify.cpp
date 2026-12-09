@@ -219,7 +219,7 @@ void run()
     unsigned song_id = 0;
     bool launched = false, logged_none = false;
     float applied_vol = -1.f;
-    int last_play = -1, cur_target = 0;
+    int last_play = -1, cur_target = 0, last_status = -1;
     GlobalSystemMediaTransportControlsSession cur{nullptr};   // the player being steered
     ULONGLONG next_poll = 0;
 
@@ -239,10 +239,12 @@ void run()
             launched = logged_none = false;
             applied_vol = -1.f;
             last_play = -1;
+            last_status = -1;
             last_key.clear();
             last_aumid.clear();
             std::lock_guard<std::mutex> lk(g_mu);
             g_state = SpotifyState{};
+            g_state.target = target;
             g_cmds.clear();
         }
         if (!target) continue;
@@ -262,8 +264,11 @@ void run()
                 L("media: starting the %s app", kName[target]);
             }
             std::lock_guard<std::mutex> lk(g_mu);
+            g_state.target = target;
             g_state.found = false;
             g_cmds.clear();
+            last_status = -1;
+            last_key.clear();
             continue;
         }
         logged_none = false;
@@ -326,9 +331,24 @@ void run()
                 const bool playing = pb.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
                 auto pos = tl.Position();
                 if (playing) pos += winrt::clock::now() - tl.LastUpdatedTime();
-                const std::wstring title{props.Title()}, artist{props.Artist()};
-                if (title + L"\n" + artist != last_key) { last_key = title + L"\n" + artist; ++song_id; }
+                std::wstring title{props.Title()}, artist{props.Artist()};
+                // Apple Music puts "Artist \u2014 Album" in the artist line: keep the artist.
+                if (target == 2) {
+                    const size_t d = artist.find(L" \u2014 ");
+                    if (d != std::wstring::npos) artist.resize(d);
+                }
+                const int status = (int)pb.PlaybackStatus();
+                if (title + L"\n" + artist != last_key || status != last_status) {
+                    if (title + L"\n" + artist != last_key) ++song_id;
+                    last_key = title + L"\n" + artist;
+                    last_status = status;
+                    static const char* const kStatus[] = {"closed", "opened", "changing", "stopped", "playing", "paused"};
+                    L("media: %s reports %s, song '%s', artist '%s', length %.0f s", kName[target],
+                      status >= 0 && status <= 5 ? kStatus[status] : "?", narrow(title).c_str(), narrow(artist).c_str(),
+                      std::chrono::duration<double>(tl.EndTime() - tl.StartTime()).count());
+                }
                 std::lock_guard<std::mutex> lk(g_mu);
+                g_state.target = target;
                 g_state.found = true;
                 g_state.playing = playing;
                 g_state.title = narrow(title);
@@ -371,6 +391,7 @@ struct Shared {
     volatile LONG log_w;
     char log[16][200];
     volatile ULONGLONG helper_ms;     // helper heartbeat
+    LONG target;                      // which app the state belongs to
 };
 Shared* g_shm = nullptr;
 HANDLE g_map = nullptr;
@@ -494,6 +515,7 @@ SpotifyState spotify_state()
             st.found = g_shm->found != 0;
             st.playing = g_shm->playing != 0;
             st.song_id = g_shm->song_id;
+            st.target = g_shm->target;
             st.pos_s = g_shm->pos_s;
             st.len_s = g_shm->len_s;
             st.title.assign(g_shm->title, strnlen(g_shm->title, 255));
@@ -554,6 +576,7 @@ extern "C" __declspec(dllexport) void CALLBACK SpotifyHelperW(HWND, HINSTANCE, L
         g_shm->found = st.found;
         g_shm->playing = st.playing;
         g_shm->song_id = st.song_id;
+        g_shm->target = st.target;
         g_shm->pos_s = st.pos_s;
         g_shm->len_s = st.len_s;
         strncpy(g_shm->title, st.title.c_str(), 255);

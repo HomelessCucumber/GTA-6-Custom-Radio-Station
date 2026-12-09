@@ -24,6 +24,7 @@ struct SpotifyState {
     std::string title, artist;
     double pos_s = 0, len_s = 0;
     unsigned song_id = 0;          // changes with every new song
+    int target = 0;                // which app this state belongs to (1 Spotify, 2 Apple Music)
 };
 
 void spotify_start(LogFn log, const SpotifyConfig& cfg);

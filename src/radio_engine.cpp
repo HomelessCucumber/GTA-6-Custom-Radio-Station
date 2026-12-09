@@ -728,16 +728,27 @@ void RadioEngine::worker()
             const float v = volume_.load() / 100.0f;
             spotify_set_volume(v * v * gain_.load());
             const SpotifyState sp = spotify_state();
+            const char* app = media == 2 ? "Apple Music" : "Spotify";
+            if (sp.target != media) {
+                // The controller hasn't switched over yet: don't show the last app's song.
+                np_len_ = 0; np_pos_ = 0; seek_ms_ = 0;
+                Sleep(50);
+                continue;
+            }
             if (!sp.found && spot_song != ~0u) {
                 spot_song = ~0u;
-                const char* app = media == 2 ? "Apple Music" : "Spotify";
                 publish_title(app, app, std::string("Open ") + app + " to play");
             }
             if (sp.found && sp.song_id != spot_song) {
                 spot_song = sp.song_id;
-                const std::string text = sp.artist.empty() ? sp.title : sp.artist + " - " + sp.title;
-                log_("custom-radio: [%s] %s", media == 2 ? "Apple Music" : "Spotify", text.c_str());
-                publish_title(text, sp.title, sp.artist);
+                if (sp.title.empty()) {
+                    log_("custom-radio: [%s] nothing loaded in the player yet", app);
+                    publish_title(app, app, std::string("Play a song in ") + app);
+                } else {
+                    const std::string text = sp.artist.empty() ? sp.title : sp.artist + " - " + sp.title;
+                    log_("custom-radio: [%s] %s", app, text.c_str());
+                    publish_title(text, sp.title, sp.artist);
+                }
             }
             np_rate_ = 1000;
             np_len_ = (unsigned long long)(sp.len_s * 1000);
