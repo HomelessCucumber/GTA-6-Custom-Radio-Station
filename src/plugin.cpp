@@ -125,8 +125,8 @@ struct Config {
     int  key_scrub_fwd = 0, key_scrub_back = 0;
     int  key_shuffle = 0;
     bool song_bar = true;                             // progress bar (needs the .luau script)
-    float bar_x = 0.4490f, bar_y = 0.2800f, bar_w = 0.0940f, bar_h = 0.0042f, bar_text = 0.0190f;
-    float speaker_bar_x = 0.4490f, speaker_bar_y = 0.2800f;   // the bar under a speaker's menu
+    float bar_x = 0.4350f, bar_y = 0.2850f, bar_w = 0.1220f, bar_h = 0.0055f, bar_text = 0.0250f;
+    float speaker_bar_x = 0.4350f, speaker_bar_y = 0.2800f;   // the bar under a speaker's menu
     uint32_t bar_color = 0xFF8C00FF;                  // RRGGBBAA
     bool wheel_volume = true;                         // Y/B on the open radio wheel = volume
     bool show_controls = true;                        // controls box in the bottom-left while the wheel is open
@@ -233,11 +233,11 @@ const char kDefaultIni[] =
     "; position on the left and the song length on the right. Position/size are fractions of\n"
     "; the game window (0.5 = middle); bar_text = height of the times.\n"
     "song_bar=1\n"
-    "bar_x=0.4490\n"
-    "bar_y=0.2800\n"
-    "bar_width=0.0940\n"
-    "bar_height=0.0042\n"
-    "bar_text=0.0190\n"
+    "bar_x=0.4350\n"
+    "bar_y=0.2850\n"
+    "bar_width=0.1220\n"
+    "bar_height=0.0055\n"
+    "bar_text=0.0250\n"
     "; RRGGBB or RRGGBBAA\n"
     "bar_color=FF8C00\n"
     ";\n"
@@ -549,6 +549,14 @@ Config load_config(const std::wstring& path)
             c.bar_color = col;
         }
     });
+    // radio.ini files from before 1.3.2 hold the old, smaller bar as numbers: move those (only if
+    // unchanged) to the new size, centred at the same place.
+    auto same = [](float a, float b) { return std::fabs(a - b) < 0.00005f; };
+    if (same(c.bar_x, 0.4490f) && same(c.bar_w, 0.0940f)) { c.bar_x = 0.4350f; c.bar_w = 0.1220f; }
+    if (same(c.bar_y, 0.2800f)) c.bar_y = 0.2850f;
+    if (same(c.bar_h, 0.0042f)) c.bar_h = 0.0055f;
+    if (same(c.bar_text, 0.0190f)) c.bar_text = 0.0250f;
+    if (same(c.speaker_bar_x, 0.4490f)) c.speaker_bar_x = 0.4350f;
     return c;
 }
 

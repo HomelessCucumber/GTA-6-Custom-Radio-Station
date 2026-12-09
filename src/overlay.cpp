@@ -320,7 +320,7 @@ void run()
 
         // Font for the controls box and the source note, sized to the window.
         if (have) {
-            const int cpx = std::max(12, (int)std::lround(rc.bottom * 0.0155f));
+            const int cpx = std::max(12, (int)std::lround(rc.bottom * 0.0200f));
             if (cpx != pfont_px) {
                 if (pfont) DeleteObject(pfont);
                 pfont = CreateFontW(-cpx, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -675,7 +675,7 @@ void bridge_draw(const fm::UiBridge* b)
     const bool has_ex = b->size >= offsetof(fm::UiBridge, draw_text_ex) + sizeof(void*) && b->draw_text_ex;
     // Fonts sized to the window (loaded once per size; usable from the next frame).
     const int times_px = std::max(12, (int)std::lround(sh * s.text_size));
-    const int ctl_px = std::max(12, (int)std::lround(sh * 0.0155f));
+    const int ctl_px = std::max(12, (int)std::lround(sh * 0.0200f));
     if (times_px != g_font_times_px) { g_font_times_px = times_px; g_font_times = load_ui_font(b, times_px); }
     if (ctl_px != g_font_ctl_px) { g_font_ctl_px = ctl_px; g_font_ctl = load_ui_font(b, ctl_px); }
     uint32_t font = g_font_times;
