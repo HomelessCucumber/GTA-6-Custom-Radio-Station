@@ -16,7 +16,10 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <cstddef>
 #include <vector>
+
+#include <psapi.h>
 
 namespace fm {
 namespace {
@@ -26,6 +29,51 @@ OverlayState g_state;
 std::thread g_thread;
 std::atomic<bool> g_quit{false};
 LogFn g_log = nullptr;
+
+// ---- VISE overlay draw bridge (vise_luau.h, vise_luau_ui_bridge_v1) -----------------------
+// With enable_overlay=true, VISE draws an ImGui overlay INTO the game's frame and hands its
+// draw functions to the first loaded plugin that exports vise_luau_set_ui_bridge, then calls
+// that plugin's vise_luau_dispatch_ui every rendered frame. Plugins load in name order, so this
+// one (gta6-...) is first: it draws the bars that way (they then show up in recordings) and
+// passes both calls on, so other plugins (speedometer.asi, vise-luau.asi) keep working.
+struct UiBridge {
+    uint32_t size;
+    void* ctx;
+    void* begin_window; void* end_window; void* text; void* button; void* checkbox;
+    void* slider_float; void* slider_int; void* separator; void* same_line;
+    void* push_color; void* pop_color;
+    void(__cdecl* draw_rect)(void*, float, float, float, float, float, float, float, float, float);
+    void(__cdecl* draw_text)(void*, float, float, const char*, float, float, float, float);
+    void* draw_line; void* draw_image;
+    void* load_font; void* push_font; void* pop_font;
+    void(__cdecl* measure_text)(void*, const char*, uint32_t, float*, float*);
+    void* draw_text_ex;
+};
+using SetBridgeFn = int(__cdecl*)(const UiBridge*);
+using DispatchFn = int(__cdecl*)(int);
+
+std::atomic<const UiBridge*> g_bridge{nullptr};
+std::atomic<unsigned long long> g_bridge_frame_ms{0};   // last frame drawn through the bridge
+thread_local int g_depth = 0;                           // re-entry through another forwarding plugin
+
+// Other loaded plugins exporting both bridge functions, in load order (never this one).
+int next_plugins(SetBridgeFn* sets, DispatchFn* dispatches, int max)
+{
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&next_plugins), &self);
+    HMODULE mods[512] = {};
+    DWORD needed = 0;
+    if (!K32EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &needed)) return 0;
+    int n = 0;
+    for (DWORD i = 0; i < needed / sizeof(HMODULE) && i < 512 && n < max; ++i) {
+        if (mods[i] == self) continue;
+        auto set = reinterpret_cast<SetBridgeFn>(GetProcAddress(mods[i], "vise_luau_set_ui_bridge"));
+        auto disp = reinterpret_cast<DispatchFn>(GetProcAddress(mods[i], "vise_luau_dispatch_ui"));
+        if (set && disp) { sets[n] = set; dispatches[n] = disp; ++n; }
+    }
+    return n;
+}
 
 BOOL CALLBACK find_game_window(HWND w, LPARAM out)
 {
@@ -213,7 +261,8 @@ void run()
             vol_k = age < s.vol_hold_s ? 1.f : std::max(0.f, 1.f - (age - s.vol_hold_s) / 0.5f);
         }
         const bool song = s.show && s.len_s > 0;
-        const bool show = (song || vol_k > 0) && have && !IsIconic(game) && fg_pid == GetCurrentProcessId();
+        const bool bridged = GetTickCount64() - g_bridge_frame_ms.load() < 500;   // drawn in-game instead
+        const bool show = !bridged && (song || vol_k > 0) && have && !IsIconic(game) && fg_pid == GetCurrentProcessId();
         if (!show) {
             if (visible) { ShowWindow(wnd, SW_HIDE); visible = false; last_key.clear(); }
             continue;
@@ -305,3 +354,129 @@ void overlay_update(const OverlayState& s)
 }
 
 } // namespace fm
+
+// ---- drawing through the VISE overlay (render thread) -------------------------------------
+namespace {
+
+std::string mmss2(double t)
+{
+    const int v = std::max(0, (int)t);
+    char b[16];
+    snprintf(b, sizeof b, "%d:%02d", v / 60, v % 60);
+    return b;
+}
+
+HWND g_bridge_game = nullptr;
+
+void bridge_draw(const fm::UiBridge* b)
+{
+    fm::OverlayState s;
+    {
+        std::lock_guard<std::mutex> lk(fm::g_mu);
+        s = fm::g_state;
+    }
+    if (!b->draw_rect) return;
+    if (!g_bridge_game || !IsWindow(g_bridge_game)) {
+        g_bridge_game = nullptr;
+        EnumWindows(fm::find_game_window, reinterpret_cast<LPARAM>(&g_bridge_game));
+    }
+    RECT rc{};
+    if (!g_bridge_game || !GetClientRect(g_bridge_game, &rc) || rc.right <= 0 || rc.bottom <= 0) return;
+    fm::g_bridge_frame_ms = GetTickCount64();
+
+    float vol_k = 0.f;
+    if (s.vol_ms) {
+        const float age = (GetTickCount64() - s.vol_ms) / 1000.f;
+        vol_k = age < s.vol_hold_s ? 1.f : std::max(0.f, 1.f - (age - s.vol_hold_s) / 0.5f);
+    }
+    const bool song = s.show && s.len_s > 0;
+    if (!song && vol_k <= 0) return;
+
+    const float sw = (float)rc.right, sh = (float)rc.bottom;
+    const float bx = s.x * sw, by = s.y * sh, bw = s.w * sw, bh = std::max(3.f, s.h * sh);
+    const float fr = s.fill[0] / 255.f, fg = s.fill[1] / 255.f, fb = s.fill[2] / 255.f, fa = s.fill[3] / 255.f;
+    const float br = s.back[0] / 255.f, bg = s.back[1] / 255.f, bb = s.back[2] / 255.f, ba = s.back[3] / 255.f;
+    const bool can_measure = b->size >= offsetof(fm::UiBridge, measure_text) + sizeof(void*) && b->measure_text;
+    auto text_size = [&](const std::string& t, float& w, float& h) {
+        w = 8.f * (float)t.size();
+        h = 16.f;
+        if (can_measure) b->measure_text(b->ctx, t.c_str(), 0, &w, &h);
+    };
+    auto shadow_text = [&](float x, float y, const std::string& t, float a) {
+        if (!b->draw_text) return;
+        b->draw_text(b->ctx, x + 2, y + 2, t.c_str(), 0, 0, 0, 0.6f * a);
+        b->draw_text(b->ctx, x, y, t.c_str(), 1, 1, 1, a);
+    };
+
+    if (song) {
+        const double pos = std::clamp(s.pos_s, 0.0, s.len_s);
+        const float fill = (float)(bw * pos / s.len_s);
+        b->draw_rect(b->ctx, bx, by, bw, bh, br, bg, bb, ba, bh / 2);
+        if (fill > 0) b->draw_rect(b->ctx, bx, by, std::max(fill, bh), bh, fr, fg, fb, fa, bh / 2);
+        const std::string l = mmss2(pos), r = mmss2(s.len_s);
+        float lw, lh, rw, rh;
+        text_size(l, lw, lh);
+        text_size(r, rw, rh);
+        const float gap = std::max(8.f, lh * 0.5f), cy = by + bh / 2;
+        shadow_text(bx - gap - lw, cy - lh / 2, l, 1.f);
+        shadow_text(bx + bw + gap, cy - rh / 2, r, 1.f);
+    }
+    if (vol_k > 0) {
+        float tw, th;
+        text_size("100", tw, th);
+        const float vh = std::max(40.f, s.vol_h * sh), vw = std::max(4.f, bh * 1.6f);
+        const float vx = bx + bw / 2 - vw / 2, vtop = by + bh + th * 0.9f;
+        b->draw_rect(b->ctx, vx, vtop, vw, vh, br, bg, bb, ba * vol_k, vw / 2);
+        const float f = vh * std::clamp(s.vol, 0, 100) / 100.f;
+        if (f > 0) b->draw_rect(b->ctx, vx, vtop + vh - std::max(f, vw), vw, std::max(f, vw), fr, fg, fb, fa * vol_k, vw / 2);
+        const std::string v = std::to_string(s.vol);
+        float w, h;
+        text_size(v, w, h);
+        shadow_text(vx + vw / 2 - w / 2, vtop + vh + th * 0.3f, v, vol_k);
+    }
+}
+
+} // namespace
+
+extern "C" __declspec(dllexport) int __cdecl vise_luau_set_ui_bridge(const fm::UiBridge* bridge)
+{
+    // First call comes from VISE; a second one (depth 1) comes back from a plugin we passed it to.
+    const int d = g_depth;
+    if (d == 0) {
+        if (bridge && bridge->size < offsetof(fm::UiBridge, draw_line)) return 1;   // too old to use
+        fm::g_bridge = bridge;
+        if (fm::g_log) fm::g_log("bar: VISE overlay %s; the bars draw inside the game", bridge ? "bound" : "cleared");
+    }
+    fm::SetBridgeFn sets[8];
+    fm::DispatchFn disps[8];
+    const int n = fm::next_plugins(sets, disps, 8);
+    int r = 0;
+    if (d < n) {
+        ++g_depth;
+        r = sets[d](bridge);
+        --g_depth;
+    }
+    return d == 0 ? 0 : r;
+}
+
+extern "C" __declspec(dllexport) int __cdecl vise_luau_dispatch_ui(int overlay_open)
+{
+    const int d = g_depth;
+    if (d == 0) {
+        if (const fm::UiBridge* b = fm::g_bridge.load()) {
+            __try { bridge_draw(b); }
+            __except (EXCEPTION_EXECUTE_HANDLER) {}
+        }
+    }
+    static fm::SetBridgeFn sets[8];
+    static fm::DispatchFn disps[8];
+    static int n = -1;
+    if (n < 0) n = fm::next_plugins(sets, disps, 8);
+    int r = 0;
+    if (d < n) {
+        ++g_depth;
+        r = disps[d](overlay_open);
+        --g_depth;
+    }
+    return r;
+}
