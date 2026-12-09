@@ -784,7 +784,7 @@ void VISE_CALL on_tick(void*, double dt)
         logf("custom-radio: Custom radio %s", g_custom_on ? "ON" : "OFF");
         if (g_custom_on) announce();
     }
-    if ((k_next || k_prev) && custom_selected_prev && g_engine.station_count() > 1) {
+    if ((k_next || k_prev) && g_custom_live && g_engine.station_count() > 1) {
         if (k_next) g_engine.next_station(); else g_engine.prev_station();
         announce();
         g_saved_station = g_engine.station_index();
