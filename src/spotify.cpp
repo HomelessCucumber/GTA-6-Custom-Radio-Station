@@ -76,6 +76,9 @@ bool is_app(int target, const std::wstring& aumid) { return target == 1 ? is_spo
 bool is_browser(const std::wstring& aumid)
 {
     const std::wstring a = lower(aumid);
+    // Apps that show web pages inside themselves (OBS, Discord, Teams, ...) use Edge's web view
+    // (msedgewebview2.exe): those aren't a browser with the web player open.
+    if (a.find(L"webview") != std::wstring::npos) return false;
     for (const wchar_t* b : {L"chrome", L"msedge", L"firefox", L"opera", L"brave", L"vivaldi", L"308046b0af4a39cb"})
         if (a.find(b) != std::wstring::npos) return true;
     return false;
