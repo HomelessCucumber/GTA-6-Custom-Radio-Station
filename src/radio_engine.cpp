@@ -483,13 +483,18 @@ public:
         return nullptr;
     }
 
-    void submit(size_t frames, int volume)
+    void submit(size_t frames, int volume, float extra = 1.0f)
     {
         if (!cur_) return;
-        // Perceptual curve: volume 0..100 -> gain 0..1 squared.
+        // Perceptual curve: volume 0..100 -> gain 0..1 squared; extra is ramped across the buffer.
         const float g = (volume / 100.0f) * (volume / 100.0f);
         const size_t n = frames * ch_;
-        for (size_t i = 0; i < n; ++i) cur_->data[i] = (int16_t)(cur_->data[i] * g);
+        const float from = last_extra_, step = frames ? (extra - from) / (float)frames : 0.f;
+        for (size_t f = 0; f < frames; ++f) {
+            const float k = g * (from + step * (float)f);
+            for (unsigned c = 0; c < ch_; ++c) cur_->data[f * ch_ + c] = (int16_t)(cur_->data[f * ch_ + c] * k);
+        }
+        last_extra_ = extra;
         cur_->hdr.dwBufferLength = (DWORD)(n * 2);
         cur_->hdr.dwFlags &= ~WHDR_DONE;
         waveOutWrite(dev_, &cur_->hdr, sizeof(WAVEHDR));
@@ -497,6 +502,7 @@ public:
     }
 
 private:
+    float last_extra_ = 1.0f;
     struct Buf {
         std::vector<int16_t> data;
         WAVEHDR hdr{};
@@ -734,7 +740,7 @@ void RadioEngine::worker()
             log_("custom-radio: [%s] %s", narrow(stations_[src_station].name).c_str(), src->title.c_str());
             publish_title(src->title, src->song, src->artist);
         }
-        if (got > 0) { out.submit(got, volume_.load()); played += got; np_pos_ = played; }
+        if (got > 0) { out.submit(got, volume_.load(), gain_.load()); played += got; np_pos_ = played; }
         if (got < frames && station_gen_.load() == src_gen) {
             // Track finished (local) or stream dropped: open the next one.
             if (!stations_[src_station].url.empty()) {

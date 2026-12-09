@@ -32,6 +32,7 @@
 #include <xinput.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -120,6 +121,9 @@ struct Config {
     float vol_bar_height = 0.085f;
     float vol_bar_seconds = 2.0f;
     int  media_slider = 1;                            // which game volume slider is Media (radio)
+    bool play_outside = true;                         // keep playing from the car after getting out
+    float outside_range = 35.0f;                      // metres until it fades out
+    float outside_volume = 0.7f;                      // level just outside the car
 };
 
 const char kDefaultIni[] =
@@ -209,7 +213,13 @@ const char kDefaultIni[] =
     "; game stations' volume, 0-100 (changed in game with the D-pad; this is the start value)\n"
     "game_radio_volume=100\n"
     "vol_bar_height=0.085\n"
-    "vol_bar_seconds=2\n";
+    "vol_bar_seconds=2\n"
+    ";\n"
+    "; keep Custom playing from the car after you get out while the engine and radio stay on,\n"
+    "; fading out with distance like the game's radio (range in metres; level just outside, 0-1)\n"
+    "play_outside_car=1\n"
+    "outside_range=35\n"
+    "outside_volume=0.7\n";
 
 std::string trim(std::string s)
 {
@@ -403,6 +413,9 @@ Config load_config(const std::wstring& path)
         else if (k == "VOL_BAR_HEIGHT") c.vol_bar_height = (float)atof(v.c_str());
         else if (k == "VOL_BAR_SECONDS") c.vol_bar_seconds = (float)atof(v.c_str());
         else if (k == "MEDIA_SLIDER") c.media_slider = atoi(v.c_str());
+        else if (k == "PLAY_OUTSIDE_CAR") c.play_outside = atoi(v.c_str()) != 0;
+        else if (k == "OUTSIDE_RANGE") c.outside_range = (float)atof(v.c_str());
+        else if (k == "OUTSIDE_VOLUME") c.outside_volume = (float)atof(v.c_str());
         else if (k == "BAR_COLOR") {
             std::string h = v;
             if (!h.empty() && h[0] == '#') h.erase(0, 1);
@@ -537,6 +550,8 @@ double g_scrub_timer = 0.0;
 bool g_custom_live = false;            // in a vehicle, radio on, Custom tuned (last tick)
 int g_song_state = 0;                  // progress bar: 0 = not set up, 1 = running, 2 = unavailable
 bool g_bar_show_last = false;
+vise::NativeHandle g_custom_veh{};     // the car Custom was playing in (kept after getting out)
+bool g_outside_last = false;
 int g_game_vol = -1;                   // game stations' volume 0..100 (-1 = not loaded yet)
 int g_game_vol_applied = -1;           // last value set on g_game_vol_veh
 vise::NativeHandle g_game_vol_veh{};
@@ -891,6 +906,37 @@ void VISE_CALL on_tick(void*, double dt)
 
     g_custom_live = selected && in_vehicle;
 
+    // Out of the car: keep playing from it while its engine runs and its radio stays on Custom,
+    // quieter with distance (the game's own car radio does the same).
+    bool outside = false;
+    float gain = 1.0f;
+    if (g_cfg.wheel_mode && in_vehicle) {
+        g_custom_veh = g_custom_live ? veh : vise::NativeHandle{};
+    } else if (g_cfg.wheel_mode && g_cfg.play_outside && g_custom_veh.valid() && ped.valid()) {
+        const bool exists = inv.call<bool>(N::ENTITY::DOES_ENTITY_EXIST, g_custom_veh);
+        const bool engine = exists && inv.call<bool>(N::VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING, g_custom_veh);
+        const bool radio = engine && inv.call<bool>(N::AUDIO::_GET_ENTITY_RADIO_IS_ON, g_custom_veh) &&
+                           inv.call<uint32_t>(N::AUDIO::_GET_ENTITY_RADIO_STATION, g_custom_veh) == fm::kCustomHash;
+        if (radio) {
+            const vise::Vec3 a = inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, ped, true);
+            const vise::Vec3 b = inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, g_custom_veh, true);
+            const float d = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+            const float range = std::max(5.0f, g_cfg.outside_range);
+            const float t = std::clamp((d - 2.0f) / (range - 2.0f), 0.0f, 1.0f);
+            gain = std::clamp(g_cfg.outside_volume, 0.0f, 1.0f) * (1.0f - t) * (1.0f - t);
+            outside = true;
+        } else {
+            g_custom_veh = {};
+        }
+    } else if (!in_vehicle) {
+        g_custom_veh = {};
+    }
+    if (outside != g_outside_last) {
+        g_outside_last = outside;
+        logf("custom-radio: %s", outside ? "out of the car, Custom keeps playing from it" : "back to normal playback");
+    }
+    g_engine.set_gain(gain);
+
     // Progress bar under the wheel's song lines (overlay window, see overlay.cpp).
     if (g_cfg.wheel_mode && (g_cfg.song_bar || g_cfg.wheel_volume) && g_song_state == 0 && g_text_state == 2 &&
         fm::text_hook_ready()) {
@@ -952,7 +998,7 @@ void VISE_CALL on_tick(void*, double dt)
         o.fill[2] = (uint8_t)(c >> 8);  o.fill[3] = (uint8_t)c;
         fm::overlay_update(o);
     }
-    const bool active = selected && in_vehicle && !g_user_paused && !g_game_paused &&
+    const bool active = ((selected && in_vehicle) || outside) && !g_user_paused && !g_game_paused &&
                         (focused || !g_cfg.pause_unfocused);
     if (active != g_active) {
         g_active = active;
