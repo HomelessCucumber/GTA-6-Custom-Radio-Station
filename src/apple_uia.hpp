@@ -26,6 +26,8 @@ void apple_uia_play_pause();              // presses the play / pause button
 void apple_uia_next();
 void apple_uia_prev();
 bool apple_uia_seek(double target_s, double len_s);
-void apple_uia_reset();                   // drop cached window elements
+void apple_uia_reset();
+// Moves the app's progress slider, searching all its windows (works without the player bar).
+bool apple_uia_seek_any(double target_s, double len_s);                   // drop cached window elements
 
 } // namespace fm

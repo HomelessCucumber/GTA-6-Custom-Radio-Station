@@ -470,8 +470,31 @@ void run()
                     auto target = pos + std::chrono::milliseconds(ms);
                     if (target.count() < 0) target = {};
                     if (target >= tl.EndTime()) s.TrySkipNextAsync().get();
-                    else if (!s.TryChangePlaybackPositionAsync(target.count()).get())
-                        L("media: this player doesn't allow scrubbing");
+                    else {
+                        bool moved = false;
+                        const bool allowed = pb.Controls().IsPlaybackPositionEnabled();
+                        try {
+                            moved = s.TryChangePlaybackPositionAsync(target.count()).get();
+                        } catch (winrt::hresult_error const& e) {
+                            L("media: scrubbing failed (0x%08X)", (unsigned)e.code().value);
+                        }
+                        const double to_s = std::chrono::duration<double>(target - tl.StartTime()).count();
+                        if (cur_target == 2 && is_apple_app(aumid)) {
+                            // The Apple Music app often ignores this: check, and move its own slider if it did.
+                            Sleep(250);
+                            const auto tl2 = s.GetTimelineProperties();
+                            auto p2 = tl2.Position();
+                            if (s.GetPlaybackInfo().PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+                                p2 += winrt::clock::now() - tl2.LastUpdatedTime();
+                            const double at_s = std::chrono::duration<double>(p2 - tl2.StartTime()).count();
+                            const double len_s = std::chrono::duration<double>(tl.EndTime() - tl.StartTime()).count();
+                            L("media: Apple Music scrub to %.0f s: allowed %d, accepted %d, now at %.0f s", to_s, allowed, moved, at_s);
+                            if (std::fabs(at_s - to_s) > 2.0 && !apple_uia_seek_any(to_s, len_s))
+                                L("media: couldn't move Apple Music's progress slider either");
+                        } else if (!moved) {
+                            L("media: this player doesn't allow scrubbing");
+                        }
+                    }
                 }
                 // Volume (Custom's volume and the distance fade when you're out of the car).
                 const float v = g_volume.load();

@@ -518,4 +518,68 @@ bool apple_uia_seek(double target_s, double len_s)
     return ok;
 }
 
+bool apple_uia_seek_any(double target_s, double len_s)
+{
+    if (len_s <= 0 || !ensure_uia()) return false;
+    WinSearch ws;
+    ws.pids = apple_pids();
+    if (ws.pids.empty()) return false;
+    EnumWindows(enum_win, reinterpret_cast<LPARAM>(&ws));
+    static int listed = 0;
+    bool ok = false;
+    for (HWND h : ws.wins) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (!ws.pids.count(pid)) continue;
+        IUIAutomationElement* w = nullptr;
+        if (FAILED(g_uia->ElementFromHandle(h, &w)) || !w) continue;
+        IUIAutomationElement* sl = nullptr;
+        for (const wchar_t* id : {L"LCDScrubber", L"Scrubber"})
+            if (!sl) sl = find(w, TreeScope_Descendants, UIA_AutomationIdPropertyId, id);
+        if (sl) {
+            IUIAutomationRangeValuePattern* rv = nullptr;
+            if (SUCCEEDED(sl->GetCurrentPatternAs(UIA_RangeValuePatternId, __uuidof(IUIAutomationRangeValuePattern),
+                                                  reinterpret_cast<void**>(&rv))) && rv) {
+                double mx = 0, mn = 0;
+                rv->get_CurrentMaximum(&mx);
+                rv->get_CurrentMinimum(&mn);
+                const double frac = std::clamp(target_s / len_s, 0.0, 1.0);
+                const HRESULT hr = rv->SetValue(mn + frac * (mx - mn));
+                ok = SUCCEEDED(hr);
+                L("apple: moved the progress slider (%s) to %.0f s: %s", narrow(id_of(sl)).c_str(), target_s,
+                  ok ? "ok" : "refused");
+                rv->Release();
+            }
+            sl->Release();
+        } else if (listed < 2) {
+            // No known slider: list the sliders this window has (for fixing the names).
+            ++listed;
+            VARIANT v;
+            VariantInit(&v);
+            v.vt = VT_I4;
+            v.lVal = UIA_SliderControlTypeId;
+            IUIAutomationCondition* c = nullptr;
+            g_uia->CreatePropertyCondition(UIA_ControlTypePropertyId, v, &c);
+            IUIAutomationElementArray* arr = nullptr;
+            int n = 0;
+            if (c && SUCCEEDED(w->FindAll(TreeScope_Descendants, c, &arr)) && arr) {
+                arr->get_Length(&n);
+                for (int i = 0; i < n; ++i) {
+                    IUIAutomationElement* e = nullptr;
+                    if (FAILED(arr->GetElement(i, &e)) || !e) continue;
+                    L("apple: slider in '%s': id '%s' name '%s'", describe(h).c_str(), narrow(id_of(e)).c_str(),
+                      narrow(name_of(e)).c_str());
+                    e->Release();
+                }
+                arr->Release();
+            }
+            if (c) c->Release();
+            if (!n) L("apple: no sliders in %s", describe(h).c_str());
+        }
+        w->Release();
+        if (ok) break;
+    }
+    return ok;
+}
+
 } // namespace fm
