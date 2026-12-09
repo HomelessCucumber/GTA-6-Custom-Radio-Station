@@ -240,6 +240,10 @@ Triangle, L1/R1, L2/R2) instead of Xbox ones (A, B, X, Y, LB/RB, LT/RT).
     3. Save the file and restart the game.
 - Always Xbox: button_names=xbox
 
+Larp users: VISE comes with vise-mnk.asi, which adds a virtual Xbox controller for mouse and
+keyboard. Larp has its own mouse-and-keyboard controls, so rename plugins\vise-mnk.asi to
+vise-mnk.asi.off (see TROUBLESHOOTING). The mod reads your DualSense either way.
+
 The buttons themselves stay the same, only their names change: Cross = A, Circle = B,
 Square = X, Triangle = Y, L1/R1 = LB/RB, L2/R2 = LT/RT. You can also write the PlayStation names
 when you change buttons in radio.ini, for example pad_next_track=R1+CROSS.
@@ -482,6 +486,11 @@ KNOWN LIMITATIONS
 TROUBLESHOOTING
 ---------------
 
+- Larp: controller buttons or mouse and keyboard act strangely: rename plugins\vise-mnk.asi
+  to vise-mnk.asi.off and restart the game. vise-mnk comes bundled with VISE and turns the
+  keyboard into a virtual Xbox controller, but Larp already has its own mouse-and-keyboard
+  controls (F10 -> Controls), so the game gets both at once. Updating VISE may put the file
+  back; rename it again if so.
 - Custom isn't on the wheel: get out of the car and back in. Check radio.log for lines starting with wheel:.
 - The game stays on a black screen while loading: set custom_text=0 in radio.ini.
 - No music: make sure music\ has supported files (the first line of radio.log says how many were found).

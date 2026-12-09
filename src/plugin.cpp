@@ -748,6 +748,7 @@ void poll_pad()
 {
     g_pad_prev = g_pad_now;
     g_pad_now = 0;
+    g_lt = g_rt = 0;
     uint16_t b = 0;
     uint8_t lt = 0, rt = 0;
     g_pad_sony = fm::ds_pad_state(&b, &lt, &rt);
@@ -759,14 +760,16 @@ void poll_pad()
             g_pad_now = st.Gamepad.wButtons;
             g_lt = st.Gamepad.bLeftTrigger;
             g_rt = st.Gamepad.bRightTrigger;
-            return;
+            break;
         }
     }
-    // No Xbox-style controller (no DSX / DS4Windows): the PlayStation controller read directly.
+    // The PlayStation controller read directly counts too, even when an Xbox-style controller is there:
+    // a virtual one (vise-mnk, bundled with VISE) would otherwise hide the DualSense from the mod.
+    // Under DSX / DS4Windows the same press arrives from both and simply sets the same button.
     if (g_pad_sony) {
-        g_pad_now = b;
-        g_lt = lt;
-        g_rt = rt;
+        g_pad_now |= b;
+        g_lt = std::max(g_lt, lt);
+        g_rt = std::max(g_rt, rt);
     }
 }
 
