@@ -12,6 +12,10 @@
 #include <winrt/Windows.Media.Control.h>
 
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <string>
 #include <atomic>
 #include <cmath>
 #include <cwctype>
@@ -26,6 +30,7 @@ namespace {
 using namespace winrt::Windows::Media::Control;
 
 LogFn g_log = nullptr;
+bool g_in_helper = false;
 SpotifyConfig g_cfg;
 std::thread g_thread;
 std::atomic<bool> g_quit{false};
@@ -140,14 +145,23 @@ GlobalSystemMediaTransportControlsSession pick(GlobalSystemMediaTransportControl
     return app ? app : browser;
 }
 
+bool start_helper();
+
 void run()
 {
-    winrt::init_apartment(winrt::apartment_type::multi_threaded);
     GlobalSystemMediaTransportControlsSessionManager mgr{nullptr};
     try {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
         mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+    } catch (winrt::hresult_error const& e) {
+        L("spotify: Windows media controls unavailable in this process (0x%08X)", (unsigned)e.code().value);
     } catch (...) {
-        L("spotify: Windows media controls aren't available");
+        L("spotify: Windows media controls unavailable in this process");
+    }
+    if (!mgr) {
+        // The game runner blocks them here: run the controller in a small helper process instead.
+        if (!g_in_helper && start_helper()) return;
+        L("spotify: Windows media controls aren't available, so Spotify can't be controlled");
         return;
     }
     std::wstring last_key, last_aumid;
@@ -269,6 +283,90 @@ void queue(std::function<void(GlobalSystemMediaTransportControlsSession&)> f)
     g_cmds.push_back(std::move(f));
 }
 
+// ---- helper process (rundll32 "<this .asi>",SpotifyHelper <game pid>) ----------------------
+// Shared memory: the game writes the wishes and commands, the helper writes the player state.
+enum : LONG { kCmdNext = 1, kCmdPrev = 2, kCmdShuffleOn = 3, kCmdShuffleOff = 4 };
+struct Shared {
+    volatile LONG active, want_play, seek_ms;
+    volatile float volume;
+    volatile LONG cmd_w, cmd_r;
+    LONG cmds[16];
+    volatile LONG state_seq;          // odd while the helper writes the state
+    LONG found, playing;
+    unsigned song_id;
+    double pos_s, len_s;
+    char title[256], artist[256];
+    volatile LONG log_w;
+    char log[16][200];
+    volatile ULONGLONG helper_ms;     // helper heartbeat
+};
+Shared* g_shm = nullptr;
+HANDLE g_map = nullptr;
+std::thread g_pump;
+LONG g_log_r = 0;
+
+std::wstring shm_name(DWORD pid) { return L"Local\\GTA6CustomRadio_Spotify_" + std::to_wstring(pid); }
+
+bool map_shared(DWORD pid, bool create)
+{
+    g_map = create ? CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Shared), shm_name(pid).c_str())
+                   : OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, shm_name(pid).c_str());
+    if (!g_map) return false;
+    g_shm = static_cast<Shared*>(MapViewOfFile(g_map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)));
+    if (g_shm && create) { memset(g_shm, 0, sizeof(Shared)); g_shm->volume = 1.0f; }
+    return g_shm != nullptr;
+}
+
+bool start_helper()
+{
+    if (!map_shared(GetCurrentProcessId(), true)) return false;
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&start_helper), &self);
+    wchar_t path[MAX_PATH * 2] = {}, sys[MAX_PATH] = {};
+    GetModuleFileNameW(self, path, MAX_PATH * 2);
+    GetSystemDirectoryW(sys, MAX_PATH);
+    std::wstring cmd = L"\"" + std::wstring(sys) + L"\\rundll32.exe\" \"" + path + L"\",SpotifyHelper " +
+                       std::to_wstring(GetCurrentProcessId()) + L" " + std::wstring(g_cfg.player.begin(), g_cfg.player.end()) +
+                       L" " + (g_cfg.launch ? L"1" : L"0");
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        L("spotify: could not start the helper (%lu)", GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    L("spotify: controlling Spotify through a helper process");
+    // Pump: pass the helper's log lines on to radio.log.
+    g_pump = std::thread([] {
+        while (!g_quit) {
+            Sleep(100);
+            while (g_log_r < g_shm->log_w) {
+                char line[201];
+                memcpy(line, g_shm->log[g_log_r % 16], 200);
+                line[200] = 0;
+                ++g_log_r;
+                L("%s", line);
+            }
+        }
+    });
+    return true;
+}
+
+void helper_log(const char* fmt, ...)
+{
+    if (!g_shm) return;
+    char buf[200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    const LONG i = g_shm->log_w;
+    memcpy(g_shm->log[i % 16], buf, sizeof buf);
+    InterlockedIncrement(&g_shm->log_w);
+}
+
 } // namespace
 
 void spotify_start(LogFn log, const SpotifyConfig& cfg)
@@ -282,22 +380,116 @@ void spotify_start(LogFn log, const SpotifyConfig& cfg)
 
 void spotify_stop()
 {
+    if (g_shm) { g_shm->active = 0; Sleep(150); }   // the helper pauses Spotify and restores its volume
     g_quit = true;
+    if (g_pump.joinable()) g_pump.join();
     if (g_thread.joinable()) g_thread.join();
 }
 
-void spotify_set_active(bool a) { g_active = a; }
-void spotify_set_playing(bool p) { g_want_play = p; }
-void spotify_next() { queue([](auto& s) { s.TrySkipNextAsync().get(); }); }
-void spotify_prev() { queue([](auto& s) { s.TrySkipPreviousAsync().get(); }); }
-void spotify_seek_by(int ms) { g_seek_ms += ms; }
-void spotify_set_shuffle(bool on) { queue([on](auto& s) { s.TryChangeShuffleActiveAsync(on).get(); }); }
-void spotify_set_volume(float v) { g_volume = v; }
+namespace {
+void push_cmd(LONG c)
+{
+    const LONG w = g_shm->cmd_w;
+    g_shm->cmds[w % 16] = c;
+    InterlockedIncrement(&g_shm->cmd_w);
+}
+} // namespace
+
+void spotify_set_active(bool a) { if (g_shm) g_shm->active = a; else g_active = a; }
+void spotify_set_playing(bool p) { if (g_shm) g_shm->want_play = p; else g_want_play = p; }
+void spotify_next() { if (g_shm) push_cmd(kCmdNext); else queue([](auto& s) { s.TrySkipNextAsync().get(); }); }
+void spotify_prev() { if (g_shm) push_cmd(kCmdPrev); else queue([](auto& s) { s.TrySkipPreviousAsync().get(); }); }
+void spotify_seek_by(int ms) { if (g_shm) InterlockedExchangeAdd(&g_shm->seek_ms, ms); else g_seek_ms += ms; }
+void spotify_set_shuffle(bool on)
+{
+    if (g_shm) push_cmd(on ? kCmdShuffleOn : kCmdShuffleOff);
+    else queue([on](auto& s) { s.TryChangeShuffleActiveAsync(on).get(); });
+}
+void spotify_set_volume(float v) { if (g_shm) g_shm->volume = v; else g_volume = v; }
 
 SpotifyState spotify_state()
 {
+    if (g_shm) {
+        SpotifyState st;
+        for (int tries = 0; tries < 4; ++tries) {
+            const LONG a = g_shm->state_seq;
+            if (a & 1) { Sleep(0); continue; }
+            st.found = g_shm->found != 0;
+            st.playing = g_shm->playing != 0;
+            st.song_id = g_shm->song_id;
+            st.pos_s = g_shm->pos_s;
+            st.len_s = g_shm->len_s;
+            st.title.assign(g_shm->title, strnlen(g_shm->title, 255));
+            st.artist.assign(g_shm->artist, strnlen(g_shm->artist, 255));
+            if (g_shm->state_seq == a) break;
+        }
+        return st;
+    }
     std::lock_guard<std::mutex> lk(g_mu);
     return g_state;
 }
+
+} // namespace fm
+
+// Entry point of the helper process: rundll32 "<plugin>.asi",SpotifyHelper <game pid>.
+// It runs the same controller and mirrors everything through the shared memory; it ends with the game.
+extern "C" __declspec(dllexport) void CALLBACK SpotifyHelperW(HWND, HINSTANCE, LPWSTR args, int)
+{
+    using namespace fm;
+    const DWORD pid = wcstoul(args, nullptr, 10);
+    HANDLE game = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!game || !map_shared(pid, false)) return;
+    g_in_helper = true;
+    g_log = &helper_log;
+    // Arguments: <game pid> <player: auto|app|browser> <launch: 0|1>
+    wchar_t player[16] = L"auto";
+    int launch = 1;
+    swscanf(args, L"%*lu %15ls %d", player, &launch);
+    g_cfg.player = narrow(player);
+    g_cfg.launch = launch != 0;
+    g_quit = false;
+    std::thread worker(run);
+    LONG cmd_r = 0;
+    while (WaitForSingleObject(game, 30) == WAIT_TIMEOUT) {
+        g_shm->helper_ms = GetTickCount64();
+        g_active = g_shm->active != 0;
+        g_want_play = g_shm->want_play != 0;
+        g_volume = g_shm->volume;
+        if (const LONG ms = InterlockedExchange(&g_shm->seek_ms, 0)) g_seek_ms += ms;
+        while (cmd_r < g_shm->cmd_w) {
+            const LONG c = g_shm->cmds[cmd_r % 16];
+            ++cmd_r;
+            if (c == kCmdNext) queue([](auto& s) { s.TrySkipNextAsync().get(); });
+            else if (c == kCmdPrev) queue([](auto& s) { s.TrySkipPreviousAsync().get(); });
+            else if (c == kCmdShuffleOn || c == kCmdShuffleOff) {
+                const bool on = c == kCmdShuffleOn;
+                queue([on](auto& s) { s.TryChangeShuffleActiveAsync(on).get(); });
+            }
+        }
+        SpotifyState st;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            st = g_state;
+        }
+        InterlockedIncrement(&g_shm->state_seq);
+        g_shm->found = st.found;
+        g_shm->playing = st.playing;
+        g_shm->song_id = st.song_id;
+        g_shm->pos_s = st.pos_s;
+        g_shm->len_s = st.len_s;
+        strncpy(g_shm->title, st.title.c_str(), 255);
+        g_shm->title[255] = 0;
+        strncpy(g_shm->artist, st.artist.c_str(), 255);
+        g_shm->artist[255] = 0;
+        InterlockedIncrement(&g_shm->state_seq);
+    }
+    g_active = false;   // pause Spotify and give it its volume back on the way out
+    Sleep(400);
+    g_quit = true;
+    worker.join();
+    CloseHandle(game);
+}
+
+namespace fm {
 
 } // namespace fm
