@@ -937,6 +937,8 @@ void announce()
          narrow(g_engine.station_name(i)).c_str(), g_engine.volume());
 }
 
+int g_game_w = 0, g_game_h = 0;   // the game's output size (0 = unknown)
+
 void VISE_CALL on_tick(void*, double dt)
 {
     flush_log_to_host();
@@ -944,6 +946,28 @@ void VISE_CALL on_tick(void*, double dt)
     g_engine.heartbeat();
 
     const vise::game::NativeInvoker inv(g_host);
+
+    // The game's output size: VISE's overlay draws in the game's picture, which can be bigger than the
+    // window when a runner scales it down (Nerr: 3840x2160 shown in a smaller window). Checked every 2 s.
+    {
+        static double res_timer = 0.0;
+        res_timer -= dt;
+        if (res_timer <= 0.0) {
+            res_timer = 2.0;
+            alignas(16) int32_t w[4] = {}, h[4] = {};
+            inv.call<void>(N::GRAPHICS::GET_ACTUAL_SCREEN_RESOLUTION, &w[0], &h[0]);
+            const bool ok = w[0] >= 640 && h[0] >= 360 && w[0] <= 16384 && h[0] <= 16384;
+            if ((ok ? w[0] : 0) != g_game_w || (ok ? h[0] : 0) != g_game_h) {
+                g_game_w = ok ? w[0] : 0;
+                g_game_h = ok ? h[0] : 0;
+                const HWND gw = static_cast<HWND>(fm::overlay_game_window());
+                RECT rc{};
+                if (gw) GetClientRect(gw, &rc);
+                logf("overlay: game picture %dx%d, game window %ldx%ld%s", w[0], h[0], rc.right, rc.bottom,
+                     ok ? "" : " (picture size not usable: the bars follow the window)");
+            }
+        }
+    }
 
     // Game paused? The game timer stops (and frame time drops to 0) while the pause menu is open.
     {
@@ -1412,6 +1436,8 @@ void VISE_CALL on_tick(void*, double dt)
         o.vol_h = g_cfg.vol_bar_height;
         o.source = narrow(g_engine.station_name(g_engine.station_index()));
         o.xbox_names = xbox_names();
+        o.game_w = g_game_w;
+        o.game_h = g_game_h;
         o.wheel_open = g_cfg.show_controls && (wheel_open || speaker);
         if (o.wheel_open) {
             o.controls = speaker ? controls_list(true, true) : controls_list(g_custom_live);

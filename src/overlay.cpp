@@ -485,6 +485,13 @@ void run()
 
 } // namespace
 
+void* overlay_game_window()
+{
+    HWND g = nullptr;
+    EnumWindows(find_game_window, reinterpret_cast<LPARAM>(&g));
+    return g;
+}
+
 void overlay_start(LogFn log)
 {
     if (g_thread.joinable()) return;
@@ -563,7 +570,8 @@ void bridge_draw(const fm::UiBridge* b)
     const bool ctl = s.wheel_open && !s.controls.empty();
     if (!song && vol_k <= 0 && src_k <= 0 && !ctl) return;
 
-    const float sw = (float)rc.right, sh = (float)rc.bottom;
+    // VISE's overlay draws in the game's picture size, which a runner may show scaled in a smaller window.
+    const float sw = (float)(s.game_w > 0 ? s.game_w : rc.right), sh = (float)(s.game_h > 0 ? s.game_h : rc.bottom);
     const float bx = s.x * sw, by = s.y * sh, bw = s.w * sw, bh = std::max(3.f, s.h * sh);
     const float fr = s.fill[0] / 255.f, fg = s.fill[1] / 255.f, fb = s.fill[2] / 255.f, fa = s.fill[3] / 255.f;
     const float br = s.back[0] / 255.f, bg = s.back[1] / 255.f, bb = s.back[2] / 255.f, ba = s.back[3] / 255.f;
