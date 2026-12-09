@@ -718,6 +718,7 @@ void RadioEngine::worker()
         const int cur_st = station_.load();
         const bool spot = is_spotify(cur_st);
         spotify_set_active(spot);
+        if (!spot) spot_song = 0;   // coming back to Spotify shows its song again
         if (spot) {
             if (src) { src.reset(); out.flush(); src_gen = -1; src_station = -1; }
             if (was_playing) { out.pause(); was_playing = false; }
