@@ -873,20 +873,20 @@ void VISE_CALL on_tick(void*, double dt)
                 g_last_custom = h == fm::kCustomHash;
                 save_state();
             }
-            // After a load: if Custom was the last choice, tune this car back to it once.
+            // After a load: if Custom was the last choice, note whether the game brought it back.
             if (g_restore_pending) {
                 if (!g_last_custom) {
                     g_restore_pending = false;
                 } else if (fm::wheel_custom_on_wheel()) {
-                    // Only while the car radio is actually on and playing a station: retuning a
-                    // switched-off radio failed and left the radio wheel hanging the game.
-                    if (on && h != 0) g_restore_wait += dt; else g_restore_wait = 0.0;
+                    g_restore_wait += dt;
                     if (h == fm::kCustomHash) {
                         g_restore_pending = false;
                         logf("custom-radio: the game restored Custom by itself");
                     } else if (g_restore_wait > 1.5) {
-                        const bool ok = inv.call<bool>(N::AUDIO::_CHANGE_ENTITY_RADIO_STATION, veh, fm::kCustomHash, true, false);
-                        logf("custom-radio: restoring Custom after load: %s", ok ? "ok" : "FAILED");
+                        // Don't force it with _CHANGE_ENTITY_RADIO_STATION: on 1.0.2.1 that call
+                        // can fail and then crash the game a moment later (null write in a game
+                        // thread). Leave the station alone; Custom is one pick away on the wheel.
+                        logf("custom-radio: the game did not restore Custom after the load; pick it on the wheel");
                         g_restore_pending = false;
                     }
                 }
