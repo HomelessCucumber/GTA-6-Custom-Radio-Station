@@ -896,7 +896,11 @@ void VISE_CALL on_tick(void*, double dt)
     bool outside = false;
     float gain = 1.0f;
     if (g_cfg.wheel_mode && in_vehicle) {
-        g_custom_veh = g_custom_live ? veh : vise::NativeHandle{};
+        // Remember the car while Custom plays in it. The game can switch the radio's on-flag off
+        // while the player is still climbing out, so only forget it for another station / car.
+        if (g_custom_live) g_custom_veh = veh;
+        else if (!same(g_custom_veh, veh) || (g_last_station_hash != 0 && g_last_station_hash != fm::kCustomHash))
+            g_custom_veh = {};
     } else if (g_cfg.wheel_mode && g_cfg.play_outside && g_custom_veh.valid() && ped.valid()) {
         const bool exists = inv.call<bool>(N::ENTITY::DOES_ENTITY_EXIST, g_custom_veh);
         const bool engine = exists && inv.call<bool>(N::VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING, g_custom_veh);
