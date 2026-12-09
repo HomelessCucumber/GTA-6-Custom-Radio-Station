@@ -546,6 +546,7 @@ int g_song_state = 0;                  // progress bar: 0 = not set up, 1 = runn
 bool g_bar_show_last = false;
 vise::NativeHandle g_custom_veh{};     // the car Custom was playing in (kept after getting out)
 bool g_outside_last = false;
+double g_outside_grace = 0.0;
 int g_game_vol = -1;                   // game stations' volume 0..100 (-1 = not loaded yet)
 int g_game_vol_applied = -1;           // last value set on g_game_vol_veh
 vise::NativeHandle g_game_vol_veh{};
@@ -891,14 +892,14 @@ void VISE_CALL on_tick(void*, double dt)
 
     g_custom_live = selected && in_vehicle;
 
-    // Out of the car: keep playing from it while its engine runs and its radio stays on Custom,
+    // Out of the car: keep playing from it while its radio stays on (engine running) on Custom,
     // quieter with distance (the game's own car radio does the same).
     bool outside = false;
     float gain = 1.0f;
     if (g_cfg.wheel_mode && in_vehicle) {
         // Remember the car while Custom plays in it. The game can switch the radio's on-flag off
         // while the player is still climbing out, so only forget it for another station / car.
-        if (g_custom_live) g_custom_veh = veh;
+        if (g_custom_live) { g_custom_veh = veh; g_outside_grace = 1.0; }
         else if (!same(g_custom_veh, veh) || (g_last_station_hash != 0 && g_last_station_hash != fm::kCustomHash))
             g_custom_veh = {};
     } else if (g_cfg.wheel_mode && g_cfg.play_outside && g_custom_veh.valid() && ped.valid()) {
@@ -914,8 +915,12 @@ void VISE_CALL on_tick(void*, double dt)
             logf("custom-radio: out of the car: exists %d engine %d radio on %d station %08X tuned %08X", exists, engine,
                  on, st, tuned);
         }
-        const bool radio = engine && (st == fm::kCustomHash || tuned == fm::kCustomHash);
-        if (radio) {
+        // The game's own "radio on" flag follows the car radio (it goes off with the engine);
+        // GET_IS_VEHICLE_ENGINE_RUNNING reads 0 for a parked car with the engine left on.
+        (void)engine;
+        const bool radio = on && (st == fm::kCustomHash || tuned == fm::kCustomHash);
+        if (radio) g_outside_grace = 1.0; else g_outside_grace -= dt;   // ride out a brief flicker
+        if (g_outside_grace > 0.0) {
             const vise::Vec3 a = inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, ped, true);
             const vise::Vec3 b = inv.call<vise::Vec3>(N::ENTITY::GET_ENTITY_COORDS, g_custom_veh, true);
             const float d = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
