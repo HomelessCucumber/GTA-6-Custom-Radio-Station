@@ -140,7 +140,7 @@ struct Config {
     float radio_range = 15.0f;                        // metres until a radio object fades out
     float radio_volume = 0.8f;                        // level right next to a radio object
     bool spatial_sound = true;                        // heard from outside: left/right, point source, muffling
-    bool game_sound = false;                          // off: it needs the copied station's songs (silence_clone=0)
+    bool game_sound = true;                           // Custom through the game's own sound engine (game_audio.cpp)
     float car_muffle = 0.5f;                          // 0-1, how muffled the car sounds from outside
     bool yt_auto_download = true, yt_auto_update = true;
     int  yt_cache_mb = 2048;
@@ -150,7 +150,7 @@ struct Config {
     bool apple_music = true;                          // "Apple Music" source on Custom
     std::string apple_music_player = "auto";
     bool apple_music_launch = true;
-    float spotify_boost = 0.0f;                       // dB on Spotify recorded through the game (game sound: off)
+    float spotify_boost = 0.0f;                       // dB on top of Spotify's automatic level
 };
 
 const char kDefaultIni[] =
@@ -162,7 +162,12 @@ const char kDefaultIni[] =
     "mode=wheel\n"
     "; wheel mode: name shown on the radio wheel\n"
     "station_name=Custom\n"
-    "; 1 = remove the copied station's songs so only your music plays on Custom\n"
+    "; 1 = Custom is played by the game's own sound engine (car, speakers, outside: real direction,\n"
+    ";     distance, walls). Needs custom-index.lsix next to this file; dj-index.lsix there also keeps\n"
+    ";     the DJ quiet on Custom. 0 = the plugin plays it itself (the settings marked [own player]).\n"
+    "game_sound=1\n"
+    "; [own player] 1 = remove the copied station's songs so only your music plays on Custom\n"
+    "; (with game_sound=1 the songs stay: the game plays them and your music replaces them)\n"
     "silence_clone=1\n"
     "; 1 = give Custom its own name via a text hook (0 = safe mode, borrows a hidden station's name)\n"
     "custom_text=1\n"
@@ -247,6 +252,8 @@ const char kDefaultIni[] =
     "vol_bar_height=0.085\n"
     "vol_bar_seconds=2\n"
     ";\n"
+    "; [own player] the next settings only matter with game_sound=0; otherwise the game's own sound\n"
+    "; does all of this (outside the car, speakers in the world, direction and muffling).\n"
     "; keep Custom playing from the car after you get out while the engine and radio stay on,\n"
     "; fading out with distance like the game's radio (range in metres; level just outside, 0-1)\n"
     "play_outside_car=1\n"
@@ -295,7 +302,12 @@ const char kDefaultIni[] =
     "apple_music=1\n"
     "apple_music_player=auto\n"
     "; 1 = start the Apple Music app when you pick the source and no player is open\n"
-    "apple_music_launch=1\n";
+    "apple_music_launch=1\n"
+    ";\n"
+    "; With the Spotify app and game_sound=1, Spotify is heard through the game like your music (the app\n"
+    "; itself is turned almost silent meanwhile) and brought to a normal music level automatically.\n"
+    "; spotify_boost: extra loudness in dB on top of that (e.g. 3 = louder, -3 = quieter)\n"
+    "spotify_boost=0\n";
 
 std::string trim(std::string s)
 {
@@ -474,6 +486,7 @@ Config load_config(const std::wstring& path)
         else if (k == "SPOTIFY_LAUNCH") c.spotify_launch = atoi(v.c_str()) != 0;
         else if (k == "APPLE_MUSIC") c.apple_music = atoi(v.c_str()) != 0;
         else if (k == "APPLE_MUSIC_PLAYER") { c.apple_music_player = v; for (auto& ch : c.apple_music_player) ch = (char)tolower((unsigned char)ch); }
+        else if (k == "SPOTIFY_BOOST") c.spotify_boost = (float)atof(v.c_str());
         else if (k == "APPLE_MUSIC_LAUNCH") c.apple_music_launch = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_DOWNLOAD") c.yt_auto_download = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_UPDATE") c.yt_auto_update = atoi(v.c_str()) != 0;
@@ -513,6 +526,7 @@ Config load_config(const std::wstring& path)
         else if (k == "PLAY_OUTSIDE_CAR") c.play_outside = atoi(v.c_str()) != 0;
         else if (k == "OUTSIDE_RANGE") c.outside_range = (float)atof(v.c_str());
         else if (k == "OUTSIDE_VOLUME") c.outside_volume = (float)atof(v.c_str());
+        else if (k == "GAME_SOUND") c.game_sound = atoi(v.c_str()) != 0;
         else if (k == "PLAY_FROM_RADIOS") c.play_from_radios = atoi(v.c_str()) != 0;
         else if (k == "RADIO_RANGE") c.radio_range = (float)atof(v.c_str());
         else if (k == "RADIO_VOLUME") c.radio_volume = (float)atof(v.c_str());
@@ -1575,10 +1589,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         sc.apple_player = g_cfg.apple_music_player;
         sc.apple_launch = g_cfg.apple_music_launch;
         fm::spotify_start(&logf, sc);
-        if (g_game_sound) {
-            fm::spotcap_set_boost_db(g_cfg.spotify_boost);
-            fm::spotcap_start(&logf);
-        }
+        fm::spotcap_set_boost_db(g_cfg.spotify_boost);
+        fm::spotcap_start(&logf);
     }
     if (!yt_urls.empty()) {
         fm::YtConfig yc;
