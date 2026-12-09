@@ -1,0 +1,8 @@
+# GTA6 Custom Radio - YouTube / YouTube Music links
+#
+# One link per line: a playlist, an album or a single video. YouTube Music links work too.
+# Each link is a music source on the Custom station (switch with X on the radio wheel, or Page Down).
+# You can put a name before a link:
+#   Chill Mix=https://music.youtube.com/playlist?list=...
+# Lines starting with # are ignored. Restart the game after editing this file.
+

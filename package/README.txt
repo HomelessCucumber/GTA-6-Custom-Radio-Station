@@ -5,8 +5,9 @@ GTA6 CUSTOM RADIO
 Your own radio station on GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 
 GTA6 Custom Radio adds a Custom station to the radio wheel. On it you can play your own music
-(MP3, FLAC, WAV, OGG) while you drive. Custom is a separate station
-with its own name, so the game's real stations aren't changed.
+(MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or Spotify (desktop app or web player)
+while you drive. Custom is a separate station with its own name, so the game's real stations
+aren't changed.
 
 CREDITS
 -------
@@ -73,6 +74,9 @@ Controls (defaults)
   Scrub forward / back                                      Hold D-pad Left,       (not set)
                                                             then RT / LT
   Volume up / down, with the radio wheel open               Y / B
+  Next music source, with the radio wheel open on Custom    X                      Page Down
+                                                                                   (Page Up =
+                                                                                   previous)
   Custom volume up / down                                   (not set)              ] / [
   Custom on / off without the wheel                         (not set)              F8
 
@@ -93,6 +97,11 @@ down, 5 at a time (hold to keep going). It works on every station:
 Volume uses Y / B because A on the radio wheel is the game's own "Turn Off" button. Both volumes
 go back to their starting values (volume and game_radio_volume) when the game restarts.
 
+Music sources: Custom can play from several sources: Local Music (your files), Spotify, and one
+source for each YouTube link. With the radio wheel open on Custom, press X to go to the next one;
+the source's name shows on screen for a moment. Custom remembers the source you used last, so
+picking Custom on the wheel (or starting the game) goes straight back to it.
+
 On the radio wheel
 ~~~~~~~~~~~~~~~~~~
 
@@ -103,8 +112,12 @@ On the radio wheel
   the radio wheel is open on Custom.
 - Volume bar: a vertical bar under the progress bar shows the volume while you change it with
   Y / B, and fades away after a couple of seconds.
+- Controls: a small box in the bottom-left corner lists the controller buttons while the radio
+  wheel is open: on Custom, its own controls; on the game's stations, the volume buttons. It
+  follows your radio.ini, so a button you change or turn off changes there too (show_controls=0
+  hides it).
 
-The progress and volume bars are drawn inside the game through VISE's overlay, so they also show
+The progress bar, volume bar and controls box are drawn inside the game through VISE's overlay, so they also show
 up in recordings and clips. That needs enable_overlay = true in vise.ini (VISE leaves it off unless you turn it on). Without
 it, the mod draws them in a small see-through window over the game instead; then the game has to
 run borderless or windowed, and the bars won't show in recordings.
@@ -119,6 +132,51 @@ Song names come from the files' own tags (ID3 in MP3, Vorbis comments in FLAC an
 in WAV) and show as "Artist - Title". A file without tags shows its file name instead. The song
 playing on Custom is shown on the radio wheel under the station name, on the wheel's own title and
 artist lines like the game's stations (see song_lines), and written to radio.log.
+
+YouTube and YouTube Music
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+1. Start the game once; the mod creates plugins\gta6-custom-radio\youtube.txt.
+2. Put your links in it, one per line: playlists, albums or single videos, from YouTube or
+   YouTube Music. You can put a name before a link:
+   Chill Mix=https://music.youtube.com/playlist?list=...
+3. Restart the game. Each link becomes a music source on Custom.
+
+The first time, the mod downloads the free tools it needs to play YouTube (about 150 MB, once)
+into plugins\gta6-custom-radio\tools: yt-dlp (github.com/yt-dlp/yt-dlp), deno
+(github.com/denoland/deno) and ffmpeg (github.com/yt-dlp/FFmpeg-Builds), all from their official
+GitHub releases. radio.log shows the progress. yt-dlp updates itself at each start, because
+YouTube changes often.
+
+Everything works as with your own files: song title and artist on the wheel, the progress bar,
+scrubbing, next / previous and shuffle. A song that hasn't played before takes a few seconds to
+start; after it plays it's kept in plugins\gta6-custom-radio\cache (up to 2 GB, see
+youtube_cache_mb), so it starts instantly next time. The mod also saves the next song ahead. Your
+music folder is never touched.
+
+Playing YouTube this way uses yt-dlp, which YouTube's terms of service don't allow. Use it at
+your own risk, and only with music you're allowed to listen to.
+
+Spotify
+~~~~~~~
+
+Pick the Spotify source on Custom and the mod controls Spotify for you: play / pause, next /
+previous, scrubbing, the song title and artist and the progress bar on the wheel, volume, and the
+fade when you get out of the car. It works with the Spotify desktop app and the web player
+(open.spotify.com) in your browser. No login or Premium is needed; Spotify just has to be open.
+If no player is open when you pick the source, the mod starts the desktop app.
+
+Spotify keeps playing its own sound; the mod steers it through Windows' media controls (the same
+ones the media keys and the media box in quick settings use) and sets its volume in the Windows
+volume mixer. When you leave the Spotify source, switch station or turn the radio off, Spotify is
+paused and gets its normal volume back.
+
+- Web player: Windows sets volume per app, so with the web player Y / B and the fade change your
+  whole browser's volume, not just the Spotify tab. Windows also only says which browser is
+  playing, not which tab, so keep other tabs quiet (or use spotify_player=app).
+- Scrubbing works when the player allows it; if it doesn't, radio.log says so.
+- It needs Windows' media controls: when Spotify plays, the media box with the song should appear
+  in quick settings. If it doesn't, see TROUBLESHOOTING.
 
 SETTINGS (PLUGINS\GTA6-CUSTOM-RADIO\RADIO.INI)
 ------------------------------------
@@ -160,6 +218,9 @@ General
 
   outside_volume   (default: 0.7)
       Volume just outside the car, 0-1.
+
+  show_controls   (default: 1)
+      1 = show the controls box in the bottom-left corner while the radio wheel is open.
 
   mute_game_radio   (default: 1)
       1 = turn the car's own radio volume down while Custom plays. Not needed in wheel mode,
@@ -226,6 +287,37 @@ Radio wheel
   vol_bar_seconds   (default: 2)
       How long the volume bar stays after the last press before it fades.
 
+Music sources, YouTube and Spotify
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  pad_wheel_source   (default: X)
+      Next music source while the radio wheel is open on Custom.
+
+  pad_next_source, pad_prev_source   (default: empty)
+      Controller combos to switch source at any time, e.g. LB+RIGHT.
+
+  key_next_source, key_prev_source   (default: PGDN, PGUP)
+      Keyboard keys to switch source.
+
+  youtube_auto_download   (default: 1)
+      1 = download yt-dlp, deno and ffmpeg when needed. 0 = put yt-dlp.exe, deno.exe and
+      ffmpeg.exe in the tools folder yourself.
+
+  youtube_auto_update   (default: 1)
+      1 = update yt-dlp at each start.
+
+  youtube_cache_mb   (default: 2048)
+      Size of the YouTube song cache in MB (0 = no cache).
+
+  spotify   (default: 1)
+      1 = add the Spotify source.
+
+  spotify_player   (default: auto)
+      auto = the desktop app if it's open, else a browser. app or browser to use only one.
+
+  spotify_launch   (default: 1)
+      1 = start the Spotify app when you pick the source and no player is open.
+
 Scrubbing
 ~~~~~~~~~
 
@@ -275,8 +367,11 @@ FILES THE MOD WRITES
 
 - plugins\gta6-custom-radio\radio.log: what the mod did this session (also mirrored into VISE's vise.log).
   Include it when reporting a problem.
-- plugins\gta6-custom-radio\state.ini: remembers whether your last station was Custom.
-  Safe to delete.
+- plugins\gta6-custom-radio\state.ini: remembers whether your last station was Custom, and
+  Custom's last music source. Safe to delete.
+- plugins\gta6-custom-radio\youtube.txt: your YouTube links.
+- plugins\gta6-custom-radio\tools\: yt-dlp, deno and ffmpeg (only if you use YouTube).
+- plugins\gta6-custom-radio\cache\: YouTube songs kept after they play. Safe to delete at any time.
 
 TROUBLESHOOTING
 ---------------
@@ -287,6 +382,15 @@ TROUBLESHOOTING
 - A song plays under your music: check that silence_clone=1.
 - The progress bar doesn't show: check that vise.ini has enable_overlay = true. If it shows in
   the wrong place, move it with bar_x and bar_y.
+- YouTube doesn't play: read the lines starting with youtube: in radio.log. Downloading the tools
+  needs an internet connection the first time; if a song can't be found, yt-dlp may need an
+  update (keep youtube_auto_update=1).
+- Spotify isn't picked up (radio.log says 0x80070422, or no media box appears in quick settings
+  when Spotify plays): Windows' Now Playing Session Manager service (NPSMSvc) is disabled, often
+  by a "debloat" tool. In an administrator Command Prompt run
+    reg add "HKLM\SYSTEM\CurrentControlSet\Services\NPSMSvc" /v Start /t REG_DWORD /d 3 /f
+  and the same for the per-user copy named in radio.log (NPSMSvc_ followed by letters and
+  numbers), then restart the PC. 3 is Windows' normal setting (Manual).
 - Saves: with the mod installed, a save made on Custom usually loads back onto Custom; if not, pick
   it on the wheel. Without the mod, the game most likely just picks a normal station for that car.
   To be safe, switch to a normal station before saving.
@@ -304,6 +408,11 @@ TECHNICAL NOTES
   to the first plugin by file name that asks for it, which is this one; the mod passes it straight
   on, so other plugins that draw with it (for example speedometer.asi) and .luau scripts keep
   working. Without the overlay it falls back to its own click-through window on top of the game.
+- Spotify is controlled through Windows' media controls. When the game runner doesn't allow those
+  inside the game, the mod runs that part in a small helper (rundll32 with the plugin file) that
+  ends with the game.
+- YouTube: yt-dlp finds each song's audio, ffmpeg decodes it, and the mod plays it like your own
+  files. The tools are downloaded from their official releases, not shipped with the mod.
 - Custom is a copy of a station in the mod's own memory, with its songs removed. The game's real stations
   aren't modified.
 - Built for GTA VI 1.0.2.1 only. If the game functions aren't where the mod expects, it turns those

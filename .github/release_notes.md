@@ -1,5 +1,19 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
-Play your own music (MP3, FLAC, WAV, OGG) on it.
+Play your own music (MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or Spotify on it.
+
+### New in 1.2.0
+- **YouTube and YouTube Music:** put playlist, album or video links in `youtube.txt`; each becomes a
+  music source on Custom, with song info, progress bar, scrubbing, next / previous and shuffle.
+  The tools it needs (yt-dlp, deno, ffmpeg) are downloaded on first use; songs are cached after they play.
+- **Spotify** (desktop app or web player): controlled from the game with all the usual controls,
+  song info, progress bar, volume and the fade outside the car. No login or Premium needed.
+- **Music sources:** switch between Local Music, Spotify and your YouTube links with **X** on the
+  radio wheel; Custom remembers the last one.
+- **Controls box:** the controller buttons in the bottom-left corner while the radio wheel is open.
+- Overlay text in a cleaner font, sized to your screen.
+
+If Spotify isn't picked up, see Troubleshooting in `README.txt` (Windows' NPSMSvc service).
+YouTube playback uses yt-dlp, which YouTube's terms of service don't allow; use it at your own risk.
 
 ### 1.1.2 (hotfix)
 - The progress and volume bars are now drawn inside the game through VISE's overlay, so they show up
