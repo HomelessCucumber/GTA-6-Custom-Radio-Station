@@ -132,6 +132,9 @@ struct Config {
     bool spotify = true;                              // "Spotify" source on Custom
     std::string spotify_player = "auto";              // auto | app | browser
     bool spotify_launch = true;
+    bool apple_music = true;                          // "Apple Music" source on Custom
+    std::string apple_music_player = "auto";
+    bool apple_music_launch = true;
 };
 
 const char kDefaultIni[] =
@@ -251,7 +254,14 @@ const char kDefaultIni[] =
     "spotify=1\n"
     "spotify_player=auto\n"
     "; 1 = start the Spotify app when you pick the Spotify source and no player is open\n"
-    "spotify_launch=1\n";
+    "spotify_launch=1\n"
+    ";\n"
+    "; Apple Music: an \"Apple Music\" source that steers the Apple Music app or the web player\n"
+    "; (music.apple.com) the same way. apple_music_player: auto (app first, else a browser), app, browser\n"
+    "apple_music=1\n"
+    "apple_music_player=auto\n"
+    "; 1 = start the Apple Music app when you pick the source and no player is open\n"
+    "apple_music_launch=1\n";
 
 std::string trim(std::string s)
 {
@@ -422,6 +432,9 @@ Config load_config(const std::wstring& path)
         else if (k == "SPOTIFY") c.spotify = atoi(v.c_str()) != 0;
         else if (k == "SPOTIFY_PLAYER") { c.spotify_player = v; for (auto& ch : c.spotify_player) ch = (char)tolower((unsigned char)ch); }
         else if (k == "SPOTIFY_LAUNCH") c.spotify_launch = atoi(v.c_str()) != 0;
+        else if (k == "APPLE_MUSIC") c.apple_music = atoi(v.c_str()) != 0;
+        else if (k == "APPLE_MUSIC_PLAYER") { c.apple_music_player = v; for (auto& ch : c.apple_music_player) ch = (char)tolower((unsigned char)ch); }
+        else if (k == "APPLE_MUSIC_LAUNCH") c.apple_music_launch = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_DOWNLOAD") c.yt_auto_download = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_UPDATE") c.yt_auto_update = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_CACHE_MB") c.yt_cache_mb = atoi(v.c_str());
@@ -1242,8 +1255,14 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (g_cfg.spotify) {
         fm::Station sp;
         sp.name = L"Spotify";
-        sp.spotify = true;
+        sp.media = 1;
         stations.push_back(std::move(sp));
+    }
+    if (g_cfg.apple_music) {
+        fm::Station am;
+        am.name = L"Apple Music";
+        am.media = 2;
+        stations.push_back(std::move(am));
     }
     write_text_if_missing(dir + L"\\youtube.txt", kDefaultYoutube);
     std::vector<std::string> yt_urls;
@@ -1284,10 +1303,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         if (!g_saved_source.empty() && narrow(stations[i].name) == g_saved_source) start = (int)i;
     logf("custom-radio: Custom starts on its last source: %s", narrow(stations[start].name).c_str());
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
-    if (g_cfg.spotify) {
+    if (g_cfg.spotify || g_cfg.apple_music) {
         fm::SpotifyConfig sc;
         sc.player = g_cfg.spotify_player;
         sc.launch = g_cfg.spotify_launch;
+        sc.apple_player = g_cfg.apple_music_player;
+        sc.apple_launch = g_cfg.apple_music_launch;
         fm::spotify_start(&logf, sc);
     }
     if (!yt_urls.empty()) {

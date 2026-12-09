@@ -711,14 +711,16 @@ void RadioEngine::worker()
     int fail_streak = 0;
 
     unsigned spot_song = 0;
+    int spot_media = 0;
     while (!quit_) {
         if (stations_.empty()) { Sleep(200); continue; }
 
         // Spotify plays its own audio: the engine only steers it and reports its song.
         const int cur_st = station_.load();
         const bool spot = is_spotify(cur_st);
-        spotify_set_active(spot);
-        if (!spot) spot_song = 0;   // coming back to Spotify shows its song again
+        const int media = spot ? stations_[cur_st].media : 0;
+        spotify_set_active(media);
+        if (media != spot_media) { spot_media = media; spot_song = 0; }   // coming back shows its song again
         if (spot) {
             if (src) { src.reset(); out.flush(); src_gen = -1; src_station = -1; }
             if (was_playing) { out.pause(); was_playing = false; }
@@ -728,12 +730,13 @@ void RadioEngine::worker()
             const SpotifyState sp = spotify_state();
             if (!sp.found && spot_song != ~0u) {
                 spot_song = ~0u;
-                publish_title("Spotify", "Spotify", "Open Spotify to play");
+                const char* app = media == 2 ? "Apple Music" : "Spotify";
+                publish_title(app, app, std::string("Open ") + app + " to play");
             }
             if (sp.found && sp.song_id != spot_song) {
                 spot_song = sp.song_id;
                 const std::string text = sp.artist.empty() ? sp.title : sp.artist + " - " + sp.title;
-                log_("custom-radio: [Spotify] %s", text.c_str());
+                log_("custom-radio: [%s] %s", media == 2 ? "Apple Music" : "Spotify", text.c_str());
                 publish_title(text, sp.title, sp.artist);
             }
             np_rate_ = 1000;

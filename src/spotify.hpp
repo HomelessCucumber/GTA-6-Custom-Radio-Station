@@ -12,8 +12,10 @@ namespace fm {
 using LogFn = void (*)(const char* fmt, ...);
 
 struct SpotifyConfig {
-    std::string player = "auto";   // auto | app | browser
+    std::string player = "auto";   // Spotify: auto | app | browser
     bool launch = true;            // start the Spotify app if no player is open
+    std::string apple_player = "auto";   // Apple Music: auto | app | browser
+    bool apple_launch = true;
 };
 
 struct SpotifyState {
@@ -28,7 +30,9 @@ void spotify_start(LogFn log, const SpotifyConfig& cfg);
 void spotify_stop();
 
 // Called by the engine while Spotify is Custom's source.
-void spotify_set_active(bool active);     // false = not the source (paused, volume restored)
+// Which app is Custom's source: 0 = none (the last one is paused, volume restored), 1 = Spotify,
+// 2 = Apple Music (app or music.apple.com).
+void spotify_set_active(int target);
 void spotify_set_playing(bool playing);   // pause / resume with the game, radio, car
 void spotify_next();
 void spotify_prev();
