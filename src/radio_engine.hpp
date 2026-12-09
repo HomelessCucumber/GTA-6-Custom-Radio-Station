@@ -22,6 +22,7 @@ struct Station {
     std::wstring name;   // shown in the log
     std::string  url;    // empty = local music station
     bool youtube = false;   // url is a YouTube / YouTube Music link (songs come from set_tracks)
+    bool spotify = false;   // Spotify app / web player, controlled through Windows' media controls
 };
 
 struct NowPlaying {
@@ -46,7 +47,7 @@ public:
     void change_volume(int delta);
     void set_gain(float g) { gain_ = g; }   // extra 0..1 factor (e.g. distance to the car), smoothed
     void seek_by(int ms);             // scrub the current song (local files); negative = back
-    void set_shuffle(bool on) { shuffle_ = on; reshuffle_req_ = true; }
+    void set_shuffle(bool on);
     void heartbeat();                 // called every game tick; audio pauses if ticks stop (game paused)
     void set_tracks(int station, std::vector<YtTrack> tracks);   // a YouTube station's songs (any thread)
 
@@ -90,6 +91,7 @@ private:
     std::atomic<unsigned long long> np_pos_{0}, np_len_{0};   // frames
     std::atomic<unsigned> np_rate_{0};
     bool is_stream(int i) const { return i >= 0 && i < (int)stations_.size() && !stations_[i].url.empty() && !stations_[i].youtube; }
+    bool is_spotify(int i) const { return i >= 0 && i < (int)stations_.size() && stations_[i].spotify; }
 };
 
 } // namespace fm

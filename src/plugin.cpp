@@ -26,6 +26,7 @@
 #include "overlay.hpp"
 #include "radio_volume_hook.hpp"
 #include "youtube.hpp"
+#include "spotify.hpp"
 
 #include <vise_game.hpp>
 
@@ -128,6 +129,9 @@ struct Config {
     float outside_volume = 0.7f;                      // level just outside the car
     bool yt_auto_download = true, yt_auto_update = true;
     int  yt_cache_mb = 2048;
+    bool spotify = true;                              // "Spotify" source on Custom
+    std::string spotify_player = "auto";              // auto | app | browser
+    bool spotify_launch = true;
 };
 
 const char kDefaultIni[] =
@@ -239,7 +243,15 @@ const char kDefaultIni[] =
     "pad_next_source=\n"
     "pad_prev_source=\n"
     "key_next_source=PGDN\n"
-    "key_prev_source=PGUP\n";
+    "key_prev_source=PGUP\n"
+    ";\n"
+    "; Spotify: a \"Spotify\" music source on Custom that steers the Spotify app or the web player\n"
+    "; (play / pause, next, previous, scrubbing, song info, volume) through Windows' media controls.\n"
+    "; No login or Premium needed. spotify_player: auto (app first, else a browser), app, or browser\n"
+    "spotify=1\n"
+    "spotify_player=auto\n"
+    "; 1 = start the Spotify app when you pick the Spotify source and no player is open\n"
+    "spotify_launch=1\n";
 
 std::string trim(std::string s)
 {
@@ -407,6 +419,9 @@ Config load_config(const std::wstring& path)
         else if (k == "PAD_NEXT" || k == "PAD_NEXT_SOURCE") c.pad_next = parse_pad(v);
         else if (k == "PAD_PREV" || k == "PAD_PREV_SOURCE") c.pad_prev = parse_pad(v);
         else if (k == "PAD_WHEEL_SOURCE") c.pad_wheel_source = parse_pad(v);
+        else if (k == "SPOTIFY") c.spotify = atoi(v.c_str()) != 0;
+        else if (k == "SPOTIFY_PLAYER") { c.spotify_player = v; for (auto& ch : c.spotify_player) ch = (char)tolower((unsigned char)ch); }
+        else if (k == "SPOTIFY_LAUNCH") c.spotify_launch = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_DOWNLOAD") c.yt_auto_download = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_UPDATE") c.yt_auto_update = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_CACHE_MB") c.yt_cache_mb = atoi(v.c_str());
@@ -1219,6 +1234,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     scan_music(dir + L"\\music", files);
     std::vector<fm::Station> stations;
     if (!files.empty()) stations.push_back({L"Local Music", ""});
+    if (g_cfg.spotify) {
+        fm::Station sp;
+        sp.name = L"Spotify";
+        sp.spotify = true;
+        stations.push_back(std::move(sp));
+    }
     write_text_if_missing(dir + L"\\youtube.txt", kDefaultYoutube);
     std::vector<std::string> yt_urls;
     std::vector<int> yt_station;
@@ -1255,6 +1276,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     load_state();
     const int start = g_saved_station >= 0 && g_saved_station < (int)stations.size() ? g_saved_station : 0;
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
+    if (g_cfg.spotify) {
+        fm::SpotifyConfig sc;
+        sc.player = g_cfg.spotify_player;
+        sc.launch = g_cfg.spotify_launch;
+        fm::spotify_start(&logf, sc);
+    }
     if (!yt_urls.empty()) {
         fm::YtConfig yc;
         yc.dir = dir;
@@ -1294,6 +1321,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     fm::overlay_stop();
     fm::yt_stop();
     if (g_engine_started) g_engine.stop();
+    fm::spotify_stop();
     g_engine_started = false;
     flush_log_to_host();
     if (g_log_file) { fclose(g_log_file); g_log_file = nullptr; }

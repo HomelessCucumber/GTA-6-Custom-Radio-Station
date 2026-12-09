@@ -7,6 +7,7 @@
 
 #include "radio_engine.hpp"
 #include "tags.hpp"
+#include "spotify.hpp"
 
 #include <windows.h>
 #include <mmsystem.h>
@@ -601,8 +602,16 @@ void RadioEngine::prev_station()
     station_gen_++;
 }
 
+void RadioEngine::set_shuffle(bool on)
+{
+    shuffle_ = on;
+    reshuffle_req_ = true;
+    if (is_spotify(station_.load())) spotify_set_shuffle(on);
+}
+
 void RadioEngine::next_track()
 {
+    if (is_spotify(station_.load())) { spotify_next(); return; }
     if (is_stream(station_.load())) { next_station(); return; }
     track_cmd_ = 0;
     station_gen_++;
@@ -610,6 +619,7 @@ void RadioEngine::next_track()
 
 void RadioEngine::prev_track()
 {
+    if (is_spotify(station_.load())) { spotify_prev(); return; }
     if (is_stream(station_.load())) { prev_station(); return; }
     track_cmd_ = 2;
     station_gen_++;
@@ -626,7 +636,11 @@ void RadioEngine::set_tracks(int station, std::vector<YtTrack> tracks)
     reshuffle_req_ = true;
 }
 
-void RadioEngine::seek_by(int ms) { seek_ms_ += ms; }
+void RadioEngine::seek_by(int ms)
+{
+    if (is_spotify(station_.load())) spotify_seek_by(ms);
+    else seek_ms_ += ms;
+}
 
 
 void RadioEngine::change_volume(int d) { volume_ = std::clamp(volume_.load() + d, 0, 100); }
@@ -696,8 +710,38 @@ void RadioEngine::worker()
     bool was_playing = false;
     int fail_streak = 0;
 
+    unsigned spot_song = 0;
     while (!quit_) {
         if (stations_.empty()) { Sleep(200); continue; }
+
+        // Spotify plays its own audio: the engine only steers it and reports its song.
+        const int cur_st = station_.load();
+        const bool spot = is_spotify(cur_st);
+        spotify_set_active(spot);
+        if (spot) {
+            if (src) { src.reset(); out.flush(); src_gen = -1; src_station = -1; }
+            if (was_playing) { out.pause(); was_playing = false; }
+            spotify_set_playing(playing_ && GetTickCount64() - hb_ms_.load() <= 300);
+            const float v = volume_.load() / 100.0f;
+            spotify_set_volume(v * v * gain_.load());
+            const SpotifyState sp = spotify_state();
+            if (!sp.found && spot_song != ~0u) {
+                spot_song = ~0u;
+                publish_title("Spotify", "Spotify", "Open Spotify to play");
+            }
+            if (sp.found && sp.song_id != spot_song) {
+                spot_song = sp.song_id;
+                const std::string text = sp.artist.empty() ? sp.title : sp.artist + " - " + sp.title;
+                log_("custom-radio: [Spotify] %s", text.c_str());
+                publish_title(text, sp.title, sp.artist);
+            }
+            np_rate_ = 1000;
+            np_len_ = (unsigned long long)(sp.len_s * 1000);
+            np_pos_ = (unsigned long long)(sp.pos_s * 1000) + 300;   // now_playing() takes the output delay off
+            seek_ms_ = 0;
+            Sleep(50);
+            continue;
+        }
 
         if (!playing_ || GetTickCount64() - hb_ms_.load() > 300) {
             if (was_playing) { out.pause(); paused_since = std::chrono::steady_clock::now(); was_playing = false; }
