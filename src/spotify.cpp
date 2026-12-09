@@ -362,6 +362,7 @@ void run()
 
     while (!g_quit) {
         Sleep(50);
+        apple_uia_tick();
         const int target = g_target.load();
         // Leaving a player (other source, other app, or none): pause it and give it its volume back.
         if (target != cur_target) {
@@ -542,6 +543,7 @@ void run()
         }
     }
     apple_leave(apple);
+    LockSetForegroundWindow(LSFW_UNLOCK);
     try {
         if (cur) {
             cur.TryPauseAsync().get();

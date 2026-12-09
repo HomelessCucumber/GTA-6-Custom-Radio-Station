@@ -26,7 +26,9 @@ IUIAutomationElement* g_panel = nullptr;   // TransportBar (main window) or the 
 bool g_mini = false;
 bool g_listed = false;                      // the buttons were written to the log once
 ULONGLONG g_next_find = 0;
-std::wstring g_last_raw;                    // last song line pair, for the scrubber log
+std::wstring g_last_raw;
+ULONGLONG g_unlock_at = 0;                  // when to lift the focus lock (0 = not locked)
+bool g_said_lock = false;                    // last song line pair, for the scrubber log
 
 std::string narrow(const std::wstring& w)
 {
@@ -518,6 +520,14 @@ bool apple_uia_seek(double target_s, double len_s)
     return ok;
 }
 
+void apple_uia_tick()
+{
+    if (g_unlock_at && GetTickCount64() >= g_unlock_at) {
+        g_unlock_at = 0;
+        LockSetForegroundWindow(LSFW_UNLOCK);
+    }
+}
+
 bool apple_uia_seek_any(double target_s, double len_s)
 {
     if (len_s <= 0 || !ensure_uia()) return false;
@@ -547,6 +557,18 @@ bool apple_uia_seek_any(double target_s, double len_s)
                 // Moving the slider brings Apple Music forward: put its window and the game back after.
                 const HWND fg = GetForegroundWindow();
                 const bool was_min = IsIconic(h) != FALSE;
+                // While the game is in front it can stop other apps from taking the focus: do that
+                // around the slider move, so Apple Music can't jump in front of the game.
+                if (!g_unlock_at) {
+                    const BOOL locked = LockSetForegroundWindow(LSFW_LOCK);
+                    if (!g_said_lock) {
+                        g_said_lock = true;
+                        L("apple: focus lock during scrubbing: %s", locked ? "on" : "not available (the game isn't the foreground app)");
+                    }
+                    if (locked) g_unlock_at = GetTickCount64() + 1500;
+                } else {
+                    g_unlock_at = GetTickCount64() + 1500;
+                }
                 const HRESULT hr = rv->SetValue(mn + frac * (mx - mn));
                 for (int i = 0; i < 6; ++i) {
                     Sleep(50);

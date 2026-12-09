@@ -28,6 +28,7 @@ void apple_uia_prev();
 bool apple_uia_seek(double target_s, double len_s);
 void apple_uia_reset();
 // Moves the app's progress slider, searching all its windows (works without the player bar).
-bool apple_uia_seek_any(double target_s, double len_s);                   // drop cached window elements
+bool apple_uia_seek_any(double target_s, double len_s);
+void apple_uia_tick();   // call often: lifts the focus lock a moment after a scrub                   // drop cached window elements
 
 } // namespace fm
