@@ -3,6 +3,7 @@
 #include "radio_engine.hpp"
 
 #include <cstdint>
+#include <string>
 
 namespace fm {
 
@@ -18,6 +19,9 @@ struct OverlayState {
     unsigned long long vol_ms = 0; // GetTickCount64() of the last change (0 = never)
     float  vol_hold_s = 2.0f;      // fully visible this long, then fades out
     float  vol_h = 0.085f;         // bar height, fraction of the window height
+    // Music source name, shown for a few seconds after switching (Local Music / a YouTube link).
+    std::string source;
+    unsigned long long source_ms = 0;
 };
 
 void overlay_start(LogFn log);

@@ -390,7 +390,12 @@ void bridge_draw(const fm::UiBridge* b)
         vol_k = age < s.vol_hold_s ? 1.f : std::max(0.f, 1.f - (age - s.vol_hold_s) / 0.5f);
     }
     const bool song = s.show && s.len_s > 0;
-    if (!song && vol_k <= 0) return;
+    float src_k = 0.f;
+    if (s.source_ms && !s.source.empty()) {
+        const float age = (GetTickCount64() - s.source_ms) / 1000.f;
+        src_k = age < 2.5f ? 1.f : std::max(0.f, 1.f - (age - 2.5f) / 0.5f);
+    }
+    if (!song && vol_k <= 0 && src_k <= 0) return;
 
     const float sw = (float)rc.right, sh = (float)rc.bottom;
     const float bx = s.x * sw, by = s.y * sh, bw = s.w * sw, bh = std::max(3.f, s.h * sh);
@@ -432,6 +437,14 @@ void bridge_draw(const fm::UiBridge* b)
         };
         pill(0, bx - gap - lw - gap, "LT", false);
         pill(bx + bw + gap + rw + gap, 0, "RT", true);
+    }
+    if (src_k > 0) {
+        const std::string t = "Source: " + s.source;
+        float w, h;
+        text_size(t, w, h);
+        const float px = bx + bw / 2 - w / 2 - h * 0.6f, py = by - h * 2.6f;
+        b->draw_rect(b->ctx, px, py, w + h * 1.2f, h * 1.5f, 0, 0, 0, 0.55f * src_k, h * 0.4f);
+        shadow_text(px + h * 0.6f, py + h * 0.25f, t, src_k);
     }
     if (vol_k > 0) {
         float tw, th;

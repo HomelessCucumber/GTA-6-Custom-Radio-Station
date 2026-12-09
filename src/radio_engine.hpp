@@ -12,6 +12,8 @@
 #include <thread>
 #include <vector>
 
+#include "youtube.hpp"
+
 namespace fm {
 
 using LogFn = void (*)(const char* fmt, ...);
@@ -19,6 +21,7 @@ using LogFn = void (*)(const char* fmt, ...);
 struct Station {
     std::wstring name;   // shown in the log
     std::string  url;    // empty = local music station
+    bool youtube = false;   // url is a YouTube / YouTube Music link (songs come from set_tracks)
 };
 
 struct NowPlaying {
@@ -45,6 +48,7 @@ public:
     void seek_by(int ms);             // scrub the current song (local files); negative = back
     void set_shuffle(bool on) { shuffle_ = on; reshuffle_req_ = true; }
     void heartbeat();                 // called every game tick; audio pauses if ticks stop (game paused)
+    void set_tracks(int station, std::vector<YtTrack> tracks);   // a YouTube station's songs (any thread)
 
     int          volume() const { return volume_.load(); }
     int          station_index() const { return station_.load(); }
@@ -67,6 +71,9 @@ private:
     LogFn log_ = nullptr;
     std::vector<Station> stations_;
     std::vector<std::wstring> files_;
+    std::mutex yt_mu_;
+    std::vector<std::vector<YtTrack>> yt_;   // per station
+    std::vector<int> yt_state_;              // 0 = still loading, 1 = loaded, 2 = failed / empty
     std::atomic<bool> shuffle_{true};
     std::atomic<bool> reshuffle_req_{false};
 
@@ -82,7 +89,7 @@ private:
     std::atomic<int>  seek_ms_{0};     // 0 = next file, 2 = previous file
     std::atomic<unsigned long long> np_pos_{0}, np_len_{0};   // frames
     std::atomic<unsigned> np_rate_{0};
-    bool is_stream(int i) const { return i >= 0 && i < (int)stations_.size() && !stations_[i].url.empty(); }
+    bool is_stream(int i) const { return i >= 0 && i < (int)stations_.size() && !stations_[i].url.empty() && !stations_[i].youtube; }
 };
 
 } // namespace fm

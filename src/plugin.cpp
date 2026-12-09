@@ -25,6 +25,7 @@
 #include "song_hook.hpp"
 #include "overlay.hpp"
 #include "radio_volume_hook.hpp"
+#include "youtube.hpp"
 
 #include <vise_game.hpp>
 
@@ -96,14 +97,14 @@ struct Config {
     bool song_lines = true;              // the wheel's own song title / artist lines for Custom
     std::string wheel_text = "{station}";   // Custom's wheel label while a song plays
     int  song_max_chars = 40;            // longest title / artist / song text on the wheel (0 = no limit)
-    int  key_toggle = VK_F8, key_pause = VK_PAUSE, key_next = 0, key_prev = 0;
+    int  key_toggle = VK_F8, key_pause = VK_PAUSE, key_next = VK_NEXT, key_prev = VK_PRIOR;
     int  key_next_track = VK_END, key_prev_track = VK_HOME;
     int  key_vol_up = VK_OEM_6, key_vol_down = VK_OEM_4;
     WORD pad_toggle = 0;   // not needed in wheel mode
     WORD pad_pause = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_X;
     WORD pad_next_track = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_A;
     WORD pad_prev_track = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_B;
-    WORD pad_next = 0;   // music sources: only Local Music now
+    WORD pad_next = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_Y;   // next music source (Local / YouTube links)
     WORD pad_prev = 0;
     WORD pad_vol_up = 0, pad_vol_down = 0, pad_shuffle = 0;
     WORD pad_scrub_hold = XINPUT_GAMEPAD_DPAD_LEFT;   // hold this, then RT/LT scrub
@@ -123,6 +124,8 @@ struct Config {
     bool play_outside = true;                         // keep playing from the car after getting out
     float outside_range = 35.0f;                      // metres until it fades out
     float outside_volume = 0.7f;                      // level just outside the car
+    bool yt_auto_download = true, yt_auto_update = true;
+    int  yt_cache_mb = 2048;
 };
 
 const char kDefaultIni[] =
@@ -215,7 +218,22 @@ const char kDefaultIni[] =
     "; fading out with distance like the game's radio (range in metres; level just outside, 0-1)\n"
     "play_outside_car=1\n"
     "outside_range=35\n"
-    "outside_volume=0.7\n";
+    "outside_volume=0.7\n"
+    ";\n"
+    "; YouTube / YouTube Music: put video, album or playlist links in youtube.txt (one per line).\n"
+    "; Each link becomes a music source on Custom, after Local Music; switch with the source buttons.\n"
+    "; The first time, the mod downloads the tools it needs (yt-dlp, deno, ffmpeg; about 150 MB)\n"
+    "; into the tools folder. 0 = don't download them (put yt-dlp.exe, deno.exe and ffmpeg.exe there yourself)\n"
+    "youtube_auto_download=1\n"
+    "; 1 = update yt-dlp at each start (YouTube changes often; an old yt-dlp stops working)\n"
+    "youtube_auto_update=1\n"
+    "; songs are kept in the cache folder after their first play, up to this many MB (0 = no cache)\n"
+    "youtube_cache_mb=2048\n"
+    "; switch music source on Custom (Local Music / each YouTube link)\n"
+    "pad_next_source=RB+Y\n"
+    "pad_prev_source=\n"
+    "key_next_source=PGDN\n"
+    "key_prev_source=PGUP\n";
 
 std::string trim(std::string s)
 {
@@ -372,16 +390,19 @@ Config load_config(const std::wstring& path)
             c.wheel_text = v.size() >= 2 && v.front() == '"' && v.back() == '"' ? v.substr(1, v.size() - 2) : v;
         else if (k == "SONG_MAX_CHARS") c.song_max_chars = atoi(v.c_str());
         else if (k == "KEY_TOGGLE") c.key_toggle = parse_key(v);
-        else if (k == "KEY_NEXT") c.key_next = parse_key(v);
-        else if (k == "KEY_PREV") c.key_prev = parse_key(v);
+        else if (k == "KEY_NEXT" || k == "KEY_NEXT_SOURCE") c.key_next = parse_key(v);
+        else if (k == "KEY_PREV" || k == "KEY_PREV_SOURCE") c.key_prev = parse_key(v);
         else if (k == "KEY_PAUSE") c.key_pause = parse_key(v);
         else if (k == "KEY_NEXT_TRACK" || k == "KEY_SKIP") c.key_next_track = parse_key(v);
         else if (k == "KEY_PREV_TRACK") c.key_prev_track = parse_key(v);
         else if (k == "KEY_VOL_UP") c.key_vol_up = parse_key(v);
         else if (k == "KEY_VOL_DOWN") c.key_vol_down = parse_key(v);
         else if (k == "PAD_TOGGLE") c.pad_toggle = parse_pad(v);
-        else if (k == "PAD_NEXT") c.pad_next = parse_pad(v);
-        else if (k == "PAD_PREV") c.pad_prev = parse_pad(v);
+        else if (k == "PAD_NEXT" || k == "PAD_NEXT_SOURCE") c.pad_next = parse_pad(v);
+        else if (k == "PAD_PREV" || k == "PAD_PREV_SOURCE") c.pad_prev = parse_pad(v);
+        else if (k == "YOUTUBE_AUTO_DOWNLOAD") c.yt_auto_download = atoi(v.c_str()) != 0;
+        else if (k == "YOUTUBE_AUTO_UPDATE") c.yt_auto_update = atoi(v.c_str()) != 0;
+        else if (k == "YOUTUBE_CACHE_MB") c.yt_cache_mb = atoi(v.c_str());
         else if (k == "PAD_PAUSE") c.pad_pause = parse_pad(v);
         else if (k == "PAD_NEXT_TRACK" || k == "PAD_SKIP") c.pad_next_track = parse_pad(v);
         else if (k == "PAD_PREV_TRACK") c.pad_prev_track = parse_pad(v);
@@ -437,6 +458,40 @@ std::string narrow(const std::wstring& w)
     std::string s(n, '\0');
     WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
     return s;
+}
+
+const char kDefaultYoutube[] =
+    "# GTA6 Custom Radio - YouTube / YouTube Music links\n"
+    "#\n"
+    "# One link per line: a playlist, an album or a single video. YouTube Music links work too.\n"
+    "# Each link is a music source on the Custom station (switch with RB+Y or Page Down).\n"
+    "# You can put a name before a link:\n"
+    "#   Chill Mix=https://music.youtube.com/playlist?list=...\n"
+    "# Lines starting with # are ignored. Restart the game after editing this file.\n"
+    "\n";
+
+std::vector<fm::Station> load_youtube(const std::wstring& path)
+{
+    std::vector<fm::Station> out;
+    std::string text;
+    if (!read_text(path, text)) return out;
+    for_each_line(text, [&](const std::string& raw) {
+        const std::string line = trim(raw);
+        if (line.empty() || line[0] == '#' || line[0] == ';') return;
+        const size_t h = line.find("http");
+        if (h == std::string::npos) return;
+        std::string url = trim(line.substr(h));
+        if (url.find("youtube.com") == std::string::npos && url.find("youtu.be") == std::string::npos) return;
+        std::string name = h > 0 ? trim(line.substr(0, h)) : std::string();
+        if (!name.empty() && name.back() == '=') name = trim(name.substr(0, name.size() - 1));
+        if (name.empty()) name = "YouTube " + std::to_string(out.size() + 1);
+        fm::Station s;
+        s.name = widen(name);
+        s.url = url;
+        s.youtube = true;
+        out.push_back(std::move(s));
+    });
+    return out;
 }
 
 std::vector<fm::Station> load_stations(const std::wstring& path)
@@ -544,6 +599,7 @@ double g_scrub_timer = 0.0;
 bool g_custom_live = false;            // in a vehicle, radio on, Custom tuned (last tick)
 int g_song_state = 0;                  // progress bar: 0 = not set up, 1 = running, 2 = unavailable
 bool g_bar_show_last = false;
+unsigned long long g_source_ms = 0;    // when the music source was switched (shown on screen briefly)
 vise::NativeHandle g_custom_veh{};     // the car Custom was playing in (kept after getting out)
 bool g_outside_last = false;
 double g_outside_grace = 0.0;
@@ -728,8 +784,13 @@ void VISE_CALL on_tick(void*, double dt)
         logf("custom-radio: Custom radio %s", g_custom_on ? "ON" : "OFF");
         if (g_custom_on) announce();
     }
-    if (k_next) { g_engine.next_station(); announce(); g_saved_station = g_engine.station_index(); save_state(); }
-    if (k_prev) { g_engine.prev_station(); announce(); g_saved_station = g_engine.station_index(); save_state(); }
+    if ((k_next || k_prev) && custom_selected_prev && g_engine.station_count() > 1) {
+        if (k_next) g_engine.next_station(); else g_engine.prev_station();
+        announce();
+        g_saved_station = g_engine.station_index();
+        save_state();
+        g_source_ms = GetTickCount64();
+    }
     // Song/pause buttons only while Custom is tuned AND the car radio is on (state from the last tick).
     const bool custom_selected_prev = g_custom_live;
 
@@ -996,6 +1057,8 @@ void VISE_CALL on_tick(void*, double dt)
         o.vol_ms = g_vol_ms;
         o.vol_hold_s = g_cfg.vol_bar_seconds;
         o.vol_h = g_cfg.vol_bar_height;
+        o.source = narrow(g_engine.station_name(g_engine.station_index()));
+        o.source_ms = g_source_ms;
         const uint32_t c = g_cfg.bar_color;
         o.fill[0] = (uint8_t)(c >> 24); o.fill[1] = (uint8_t)(c >> 16);
         o.fill[2] = (uint8_t)(c >> 8);  o.fill[3] = (uint8_t)c;
@@ -1091,6 +1154,14 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     scan_music(dir + L"\\music", files);
     std::vector<fm::Station> stations;
     if (!files.empty()) stations.push_back({L"Local Music", ""});
+    write_text_if_missing(dir + L"\\youtube.txt", kDefaultYoutube);
+    std::vector<std::string> yt_urls;
+    std::vector<int> yt_station;
+    for (auto& s : load_youtube(dir + L"\\youtube.txt")) {
+        yt_station.push_back((int)stations.size());
+        yt_urls.push_back(s.url);
+        stations.push_back(std::move(s));
+    }
 
     logf("custom-radio: %zu music files, mode=%s, data folder %s", files.size(),
          g_cfg.wheel_mode ? "wheel" : g_cfg.radio_off_mode ? "radio_off" : "hotkey", narrow(dir).c_str());
@@ -1109,14 +1180,26 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         return VISE_OK;
     }
     if (stations.empty()) {
-        logf("custom-radio: no music files found; put some in %s\\music and restart", narrow(dir).c_str());
+        logf("custom-radio: no music files or YouTube links found; put music in %s\\music or links in "
+             "youtube.txt and restart", narrow(dir).c_str());
         flush_log_to_host();
         return VISE_OK;
     }
 
     g_state_path = dir + L"\\state.ini";
     load_state();
-    g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, 0);
+    const int start = g_saved_station >= 0 && g_saved_station < (int)stations.size() ? g_saved_station : 0;
+    g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
+    if (!yt_urls.empty()) {
+        fm::YtConfig yc;
+        yc.dir = dir;
+        yc.auto_download = g_cfg.yt_auto_download;
+        yc.auto_update = g_cfg.yt_auto_update;
+        yc.cache_mb = g_cfg.yt_cache_mb;
+        fm::yt_start(&logf, yc, yt_urls, [yt_station](int i, std::vector<fm::YtTrack> t) {
+            if (i >= 0 && i < (int)yt_station.size()) g_engine.set_tracks(yt_station[i], std::move(t));
+        });
+    }
     g_game_vol = g_cfg.game_radio_volume;
     if (g_cfg.media_slider >= 0 && g_cfg.media_slider < 6)
         fm::radio_volume_hook_install(&logf, fm::kSliderVars[g_cfg.media_slider]);
@@ -1144,6 +1227,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
         g_muted_veh = {};
     }
     fm::overlay_stop();
+    fm::yt_stop();
     if (g_engine_started) g_engine.stop();
     g_engine_started = false;
     flush_log_to_host();
