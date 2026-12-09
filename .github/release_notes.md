@@ -1,6 +1,10 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 Play your own music (MP3, FLAC, WAV, OGG) on it.
 
+### 1.1.1 (hotfix)
+- Fixed: Custom stopped when you got out of the car with the engine still running. It now stays on
+  and fades with distance, like the game's radio.
+
 ### New in 1.1.0
 - **Song title and artist** on the radio wheel, from your files' tags (thanks to gcardoso93).
 - **Progress bar** under the song info while the wheel is open, with your place in the song and its length.
