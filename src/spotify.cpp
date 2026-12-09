@@ -12,6 +12,7 @@
 #include <winrt/Windows.Media.Control.h>
 
 #include <algorithm>
+#include <vector>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -157,6 +158,37 @@ void run()
         L("spotify: Windows media controls unavailable in this process (0x%08X)", (unsigned)e.code().value);
     } catch (...) {
         L("spotify: Windows media controls unavailable in this process");
+    }
+    if (!mgr && g_in_helper) {
+        // Error 0x80070422 = a Windows service this needs is disabled: list the disabled services.
+        if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ENUMERATE_SERVICE)) {
+            DWORD need = 0, count = 0, resume = 0;
+            EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32 | SERVICE_USER_SERVICE, SERVICE_STATE_ALL, nullptr, 0,
+                                  &need, &count, &resume, nullptr);
+            std::vector<BYTE> buf(need + 4096);
+            resume = 0;
+            if (EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32 | SERVICE_USER_SERVICE, SERVICE_STATE_ALL,
+                                      buf.data(), (DWORD)buf.size(), &need, &count, &resume, nullptr)) {
+                auto* e = reinterpret_cast<ENUM_SERVICE_STATUS_PROCESSW*>(buf.data());
+                std::string off;
+                for (DWORD i = 0; i < count; ++i) {
+                    SC_HANDLE sv = OpenServiceW(scm, e[i].lpServiceName, SERVICE_QUERY_CONFIG);
+                    if (!sv) continue;
+                    DWORD n2 = 0;
+                    QueryServiceConfigW(sv, nullptr, 0, &n2);
+                    std::vector<BYTE> cb(n2 + 16);
+                    auto* qc = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(cb.data());
+                    if (QueryServiceConfigW(sv, qc, (DWORD)cb.size(), &n2) && qc->dwStartType == SERVICE_DISABLED) {
+                        std::string n = narrow(e[i].lpServiceName);
+                        if (off.size() + n.size() > 150) { L("spotify: disabled services: %s", off.c_str()); off.clear(); }
+                        off += (off.empty() ? "" : ", ") + n;
+                    }
+                    CloseServiceHandle(sv);
+                }
+                if (!off.empty()) L("spotify: disabled services: %s", off.c_str());
+            }
+            CloseServiceHandle(scm);
+        }
     }
     if (!mgr) {
         // The game runner blocks them here: run the controller in a small helper process instead.
