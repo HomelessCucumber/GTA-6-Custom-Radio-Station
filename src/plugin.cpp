@@ -563,6 +563,7 @@ void scan_music(const std::wstring& dir, std::vector<std::wstring>& out, int dep
 // Remembered between game sessions in state.ini
 std::wstring g_state_path;
 bool g_last_custom = false;            // the player's last radio choice was Custom
+std::string g_saved_source;            // its name (preferred over the index)
 int g_saved_station = -1;              // Custom's source (Local Music / stream index)
 bool g_restore_pending = true;         // tune back to Custom after a load
 double g_restore_wait = 0.0;
@@ -571,8 +572,9 @@ void save_state()
 {
     if (g_state_path.empty()) return;
     if (FILE* f = _wfopen(g_state_path.c_str(), L"wb")) {
-        fprintf(f, "; GTA6 Custom Radio state (written by the plugin)\nlast_custom=%d\ncustom_station=%d\n", g_last_custom ? 1 : 0,
-                g_saved_station);
+        // The source is saved by name too, so adding or removing YouTube links doesn't change it.
+        fprintf(f, "; GTA6 Custom Radio state (written by the plugin)\nlast_custom=%d\ncustom_station=%d\ncustom_source=%s\n",
+                g_last_custom ? 1 : 0, g_saved_station, g_saved_source.c_str());
         fclose(f);
     }
 }
@@ -588,6 +590,7 @@ void load_state()
         const std::string k = upper(trim(line.substr(0, eq)));
         const int v = atoi(line.c_str() + eq + 1);
         if (k == "LAST_CUSTOM") g_last_custom = v != 0;
+        else if (k == "CUSTOM_SOURCE") g_saved_source = trim(line.substr(eq + 1));
         else if (k == "CUSTOM_STATION") g_saved_station = v;
     });
 }
@@ -854,6 +857,7 @@ void VISE_CALL on_tick(void*, double dt)
         if (k_next) g_engine.next_station(); else g_engine.prev_station();
         announce();
         g_saved_station = g_engine.station_index();
+        g_saved_source = narrow(g_engine.station_name(g_saved_station));
         save_state();
         g_source_ms = GetTickCount64();
     }
@@ -1095,6 +1099,7 @@ void VISE_CALL on_tick(void*, double dt)
             g_engine.next_station();
             announce();
             g_saved_station = g_engine.station_index();
+        g_saved_source = narrow(g_engine.station_name(g_saved_station));
             save_state();
             g_source_ms = GetTickCount64();
         }
@@ -1274,7 +1279,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 
     g_state_path = dir + L"\\state.ini";
     load_state();
-    const int start = g_saved_station >= 0 && g_saved_station < (int)stations.size() ? g_saved_station : 0;
+    int start = g_saved_station >= 0 && g_saved_station < (int)stations.size() ? g_saved_station : 0;
+    for (size_t i = 0; i < stations.size(); ++i)
+        if (!g_saved_source.empty() && narrow(stations[i].name) == g_saved_source) start = (int)i;
+    logf("custom-radio: Custom starts on its last source: %s", narrow(stations[start].name).c_str());
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
     if (g_cfg.spotify) {
         fm::SpotifyConfig sc;
