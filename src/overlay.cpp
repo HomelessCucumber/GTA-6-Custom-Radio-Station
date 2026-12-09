@@ -420,6 +420,18 @@ void bridge_draw(const fm::UiBridge* b)
         const float gap = std::max(8.f, lh * 0.5f), cy = by + bh / 2;
         shadow_text(bx - gap - lw, cy - lh / 2, l, 1.f);
         shadow_text(bx + bw + gap, cy - rh / 2, r, 1.f);
+        // Scrub buttons, styled like the wheel's LB / RB prompts: LT left of the time, RT right of the length.
+        auto pill = [&](float x_left, float x_right, const char* t, bool right) {
+            float tw, th;
+            text_size(t, tw, th);
+            const float pw = tw + th * 0.7f, ph = th * 1.05f;
+            const float px = right ? x_left : x_right - pw, py = cy - ph / 2;
+            b->draw_rect(b->ctx, px - 1.5f, py - 1.5f, pw + 3, ph + 3, 0, 0, 0, 0.45f, ph / 2 + 1.5f);
+            b->draw_rect(b->ctx, px, py, pw, ph, 0.93f, 0.93f, 0.93f, 0.95f, ph / 2);
+            if (b->draw_text) b->draw_text(b->ctx, px + (pw - tw) / 2, py + (ph - th) / 2, t, 0.08f, 0.08f, 0.08f, 1);
+        };
+        pill(0, bx - gap - lw - gap, "LT", false);
+        pill(bx + bw + gap + rw + gap, 0, "RT", true);
     }
     if (vol_k > 0) {
         float tw, th;
