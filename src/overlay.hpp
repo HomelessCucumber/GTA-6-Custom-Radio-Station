@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace fm {
 
@@ -22,6 +24,10 @@ struct OverlayState {
     // Music source name, shown for a few seconds after switching (Local Music / a YouTube link).
     std::string source;
     unsigned long long source_ms = 0;
+    // Controls box (bottom left) while the radio wheel is open: title and (action, buttons) rows.
+    bool wheel_open = false;
+    std::string controls_title;
+    std::vector<std::pair<std::string, std::string>> controls;
 };
 
 void overlay_start(LogFn log);

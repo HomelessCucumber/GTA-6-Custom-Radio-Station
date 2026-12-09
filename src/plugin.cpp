@@ -114,7 +114,8 @@ struct Config {
     bool song_bar = true;                             // progress bar (needs the .luau script)
     float bar_x = 0.4490f, bar_y = 0.2800f, bar_w = 0.0940f, bar_h = 0.0042f, bar_text = 0.0190f;
     uint32_t bar_color = 0xFF8C00FF;                  // RRGGBBAA
-    bool wheel_volume = true;                         // D-pad up/down on the open radio wheel = volume
+    bool wheel_volume = true;                         // Y/B on the open radio wheel = volume
+    bool show_controls = true;                        // controls box in the bottom-left while the wheel is open
     WORD pad_wheel_vol_up = XINPUT_GAMEPAD_Y, pad_wheel_vol_down = XINPUT_GAMEPAD_B;
     WORD pad_wheel_source = XINPUT_GAMEPAD_X;          // next music source while the wheel is open
     int  volume_step = 5;
@@ -207,6 +208,8 @@ const char kDefaultIni[] =
     "; station playing (Custom's own volume, or the game radio's). A vertical bar under the song\n"
     "; bar shows it for vol_bar_seconds, then fades.\n"
     "wheel_volume=1\n"
+    "; 1 = show the controller controls in the bottom-left corner while the radio wheel is open\n"
+    "show_controls=1\n"
     "pad_wheel_vol_up=Y\n"
     "pad_wheel_vol_down=B\n"
     "volume_step=5\n"
@@ -425,6 +428,7 @@ Config load_config(const std::wstring& path)
         else if (k == "BAR_HEIGHT") c.bar_h = (float)atof(v.c_str());
         else if (k == "BAR_TEXT") c.bar_text = (float)atof(v.c_str());
         else if (k == "WHEEL_VOLUME") c.wheel_volume = atoi(v.c_str()) != 0;
+        else if (k == "SHOW_CONTROLS") c.show_controls = atoi(v.c_str()) != 0;
         else if (k == "PAD_WHEEL_VOL_UP") c.pad_wheel_vol_up = parse_pad(v);
         else if (k == "PAD_WHEEL_VOL_DOWN") c.pad_wheel_vol_down = parse_pad(v);
         else if (k == "VOLUME_STEP") c.volume_step = atoi(v.c_str());
@@ -603,6 +607,48 @@ double g_scrub_timer = 0.0;
 bool g_custom_live = false;            // in a vehicle, radio on, Custom tuned (last tick)
 int g_song_state = 0;                  // progress bar: 0 = not set up, 1 = running, 2 = unavailable
 bool g_bar_show_last = false;
+
+// "RB + A", "D-pad Left", ... for the controls box.
+std::string pad_name(WORD w)
+{
+    static const struct { WORD bit; const char* name; } kNames[] = {
+        {XINPUT_GAMEPAD_LEFT_SHOULDER, "LB"},   {XINPUT_GAMEPAD_RIGHT_SHOULDER, "RB"},
+        {XINPUT_GAMEPAD_BACK, "View"},          {XINPUT_GAMEPAD_START, "Menu"},
+        {XINPUT_GAMEPAD_LEFT_THUMB, "LS"},      {XINPUT_GAMEPAD_RIGHT_THUMB, "RS"},
+        {XINPUT_GAMEPAD_DPAD_UP, "D-pad Up"},   {XINPUT_GAMEPAD_DPAD_DOWN, "D-pad Down"},
+        {XINPUT_GAMEPAD_DPAD_LEFT, "D-pad Left"}, {XINPUT_GAMEPAD_DPAD_RIGHT, "D-pad Right"},
+        {XINPUT_GAMEPAD_A, "A"}, {XINPUT_GAMEPAD_B, "B"}, {XINPUT_GAMEPAD_X, "X"}, {XINPUT_GAMEPAD_Y, "Y"},
+    };
+    std::string out;
+    for (auto& n : kNames)
+        if (w & n.bit) out += (out.empty() ? "" : " + ") + std::string(n.name);
+    return out;
+}
+
+// The controller controls that apply right now (Custom: its own; game stations: volume only).
+std::vector<std::pair<std::string, std::string>> controls_list(bool custom)
+{
+    std::vector<std::pair<std::string, std::string>> c;
+    const std::string wheel = "Hold D-pad Left + ";   // the radio wheel is open while D-pad Left is held
+    if (custom) {
+        if (g_cfg.pad_pause) c.push_back({"Play / pause", pad_name(g_cfg.pad_pause)});
+        if (g_cfg.pad_next_track) c.push_back({"Next song", pad_name(g_cfg.pad_next_track)});
+        if (g_cfg.pad_prev_track) c.push_back({"Previous song", pad_name(g_cfg.pad_prev_track)});
+        if (g_cfg.pad_scrub_hold) {
+            const std::string hold = "Hold " + pad_name(g_cfg.pad_scrub_hold) + " + ";
+            c.push_back({"Scrub forward", hold + "RT"});
+            c.push_back({"Scrub back", hold + "LT"});
+        }
+    }
+    if (g_cfg.wheel_volume) {
+        if (g_cfg.pad_wheel_vol_up) c.push_back({"Volume up", wheel + pad_name(g_cfg.pad_wheel_vol_up)});
+        if (g_cfg.pad_wheel_vol_down) c.push_back({"Volume down", wheel + pad_name(g_cfg.pad_wheel_vol_down)});
+    }
+    if (custom && g_cfg.pad_wheel_source && g_engine.station_count() > 1)
+        c.push_back({"Next music source", wheel + pad_name(g_cfg.pad_wheel_source)});
+    if (custom && g_cfg.pad_next && g_engine.station_count() > 1) c.push_back({"Next music source", pad_name(g_cfg.pad_next)});
+    return c;
+}
 unsigned long long g_source_ms = 0;    // when the music source was switched (shown on screen briefly)
 vise::NativeHandle g_custom_veh{};     // the car Custom was playing in (kept after getting out)
 bool g_outside_last = false;
@@ -1071,6 +1117,11 @@ void VISE_CALL on_tick(void*, double dt)
         o.vol_hold_s = g_cfg.vol_bar_seconds;
         o.vol_h = g_cfg.vol_bar_height;
         o.source = narrow(g_engine.station_name(g_engine.station_index()));
+        o.wheel_open = g_cfg.show_controls && wheel_open;
+        if (o.wheel_open) {
+            o.controls = controls_list(g_custom_live);
+            o.controls_title = g_custom_live ? "CUSTOM RADIO CONTROLS" : "RADIO CONTROLS";
+        }
         o.source_ms = g_source_ms;
         const uint32_t c = g_cfg.bar_color;
         o.fill[0] = (uint8_t)(c >> 24); o.fill[1] = (uint8_t)(c >> 16);

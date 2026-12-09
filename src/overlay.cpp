@@ -45,9 +45,10 @@ struct UiBridge {
     void(__cdecl* draw_rect)(void*, float, float, float, float, float, float, float, float, float);
     void(__cdecl* draw_text)(void*, float, float, const char*, float, float, float, float);
     void* draw_line; void* draw_image;
-    void* load_font; void* push_font; void* pop_font;
+    uint32_t(__cdecl* load_font)(void*, const char*, float);
+    void* push_font; void* pop_font;
     void(__cdecl* measure_text)(void*, const char*, uint32_t, float*, float*);
-    void* draw_text_ex;
+    void(__cdecl* draw_text_ex)(void*, float, float, const char*, float, float, float, float, uint32_t);
 };
 using SetBridgeFn = int(__cdecl*)(const UiBridge*);
 using DispatchFn = int(__cdecl*)(int);
@@ -367,6 +368,19 @@ std::string mmss2(double t)
 }
 
 HWND g_bridge_game = nullptr;
+uint32_t g_font_times = 0, g_font_ctl = 0;   // 0 = the overlay's default font
+int g_font_times_px = 0, g_font_ctl_px = 0;
+
+// A clean condensed font from Windows (falls back to the overlay's default font).
+uint32_t load_ui_font(const fm::UiBridge* b, int px)
+{
+    if (b->size < offsetof(fm::UiBridge, draw_text_ex) + sizeof(void*) || !b->load_font || !b->draw_text_ex) return 0;
+    for (const char* f : {"C:\\Windows\\Fonts\\bahnschrift.ttf", "C:\\Windows\\Fonts\\segoeuib.ttf"}) {
+        if (GetFileAttributesA(f) == INVALID_FILE_ATTRIBUTES) continue;
+        if (const uint32_t id = b->load_font(b->ctx, f, (float)px)) return id;
+    }
+    return 0;
+}
 
 void bridge_draw(const fm::UiBridge* b)
 {
@@ -395,22 +409,33 @@ void bridge_draw(const fm::UiBridge* b)
         const float age = (GetTickCount64() - s.source_ms) / 1000.f;
         src_k = age < 2.5f ? 1.f : std::max(0.f, 1.f - (age - 2.5f) / 0.5f);
     }
-    if (!song && vol_k <= 0 && src_k <= 0) return;
+    const bool ctl = s.wheel_open && !s.controls.empty();
+    if (!song && vol_k <= 0 && src_k <= 0 && !ctl) return;
 
     const float sw = (float)rc.right, sh = (float)rc.bottom;
     const float bx = s.x * sw, by = s.y * sh, bw = s.w * sw, bh = std::max(3.f, s.h * sh);
     const float fr = s.fill[0] / 255.f, fg = s.fill[1] / 255.f, fb = s.fill[2] / 255.f, fa = s.fill[3] / 255.f;
     const float br = s.back[0] / 255.f, bg = s.back[1] / 255.f, bb = s.back[2] / 255.f, ba = s.back[3] / 255.f;
     const bool can_measure = b->size >= offsetof(fm::UiBridge, measure_text) + sizeof(void*) && b->measure_text;
+    const bool has_ex = b->size >= offsetof(fm::UiBridge, draw_text_ex) + sizeof(void*) && b->draw_text_ex;
+    // Fonts sized to the window (loaded once per size; usable from the next frame).
+    const int times_px = std::max(12, (int)std::lround(sh * s.text_size));
+    const int ctl_px = std::max(12, (int)std::lround(sh * 0.0155f));
+    if (times_px != g_font_times_px) { g_font_times_px = times_px; g_font_times = load_ui_font(b, times_px); }
+    if (ctl_px != g_font_ctl_px) { g_font_ctl_px = ctl_px; g_font_ctl = load_ui_font(b, ctl_px); }
+    uint32_t font = g_font_times;
     auto text_size = [&](const std::string& t, float& w, float& h) {
         w = 8.f * (float)t.size();
         h = 16.f;
-        if (can_measure) b->measure_text(b->ctx, t.c_str(), 0, &w, &h);
+        if (can_measure) b->measure_text(b->ctx, t.c_str(), font, &w, &h);
+    };
+    auto put_text = [&](float x, float y, const std::string& t, float r, float g, float bl, float a) {
+        if (has_ex && font) b->draw_text_ex(b->ctx, x, y, t.c_str(), r, g, bl, a, font);
+        else if (b->draw_text) b->draw_text(b->ctx, x, y, t.c_str(), r, g, bl, a);
     };
     auto shadow_text = [&](float x, float y, const std::string& t, float a) {
-        if (!b->draw_text) return;
-        b->draw_text(b->ctx, x + 2, y + 2, t.c_str(), 0, 0, 0, 0.6f * a);
-        b->draw_text(b->ctx, x, y, t.c_str(), 1, 1, 1, a);
+        put_text(x + 2, y + 2, t, 0, 0, 0, 0.6f * a);
+        put_text(x, y, t, 1, 1, 1, a);
     };
 
     if (song) {
@@ -437,6 +462,33 @@ void bridge_draw(const fm::UiBridge* b)
         };
         pill(0, bx - gap - lw - gap, "LT", false);
         pill(bx + bw + gap + rw + gap, 0, "RT", true);
+    }
+    if (ctl) {
+        // Bottom-left controls box: title, a thin accent line, then "action ... buttons" rows.
+        font = g_font_ctl;
+        float aw = 0, bw2 = 0, lh = 0, tw, th;
+        for (auto& [act, btn] : s.controls) {
+            text_size(act, tw, th); aw = std::max(aw, tw); lh = std::max(lh, th);
+            text_size(btn, tw, th); bw2 = std::max(bw2, tw);
+        }
+        float hw, hh;
+        text_size(s.controls_title, hw, hh);
+        const float pad = lh * 0.75f, gap = lh * 1.6f, row = lh * 1.35f;
+        const float w = std::max(aw + gap + bw2, hw) + pad * 2;
+        const float h = pad * 2 + hh + lh * 0.55f + row * (float)s.controls.size() - (row - lh);
+        const float x = sw * 0.025f, y = sh * 0.955f - h;
+        b->draw_rect(b->ctx, x, y, w, h, 0.02f, 0.02f, 0.03f, 0.62f, lh * 0.35f);
+        b->draw_rect(b->ctx, x, y, lh * 0.18f, h, fr, fg, fb, 0.95f, lh * 0.09f);   // accent edge
+        put_text(x + pad, y + pad, s.controls_title, fr, fg, fb, 1);
+        float ry = y + pad + hh + lh * 0.55f;
+        b->draw_rect(b->ctx, x + pad, ry - lh * 0.32f, w - pad * 2, std::max(1.f, lh * 0.06f), 1, 1, 1, 0.18f, 0);
+        for (auto& [act, btn] : s.controls) {
+            put_text(x + pad, ry, act, 0.92f, 0.92f, 0.92f, 1);
+            text_size(btn, tw, th);
+            put_text(x + w - pad - tw, ry, btn, 1, 1, 1, 1);
+            ry += row;
+        }
+        font = g_font_times;
     }
     if (src_k > 0) {
         const std::string t = "Source: " + s.source;
