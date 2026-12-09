@@ -544,10 +544,29 @@ bool apple_uia_seek_any(double target_s, double len_s)
                 rv->get_CurrentMaximum(&mx);
                 rv->get_CurrentMinimum(&mn);
                 const double frac = std::clamp(target_s / len_s, 0.0, 1.0);
+                // Moving the slider brings Apple Music forward: put its window and the game back after.
+                const HWND fg = GetForegroundWindow();
+                const bool was_min = IsIconic(h) != FALSE;
                 const HRESULT hr = rv->SetValue(mn + frac * (mx - mn));
+                for (int i = 0; i < 6; ++i) {
+                    Sleep(50);
+                    if (was_min && !IsIconic(h)) ShowWindow(h, SW_SHOWMINNOACTIVE);
+                    const HWND now_fg = GetForegroundWindow();
+                    if (fg && now_fg != fg) {
+                        const DWORD me = GetCurrentThreadId(), other = GetWindowThreadProcessId(now_fg, nullptr),
+                                    game = GetWindowThreadProcessId(fg, nullptr);
+                        AttachThreadInput(me, other, TRUE);
+                        AttachThreadInput(me, game, TRUE);
+                        SetForegroundWindow(fg);
+                        BringWindowToTop(fg);
+                        SetFocus(fg);
+                        AttachThreadInput(me, game, FALSE);
+                        AttachThreadInput(me, other, FALSE);
+                    }
+                }
                 ok = SUCCEEDED(hr);
-                L("apple: moved the progress slider (%s) to %.0f s: %s", narrow(id_of(sl)).c_str(), target_s,
-                  ok ? "ok" : "refused");
+                L("apple: moved the progress slider to %.0f s: %s%s", target_s, ok ? "ok" : "refused",
+                  GetForegroundWindow() == fg ? "" : " (couldn't give the game focus back)");
                 rv->Release();
             }
             sl->Release();

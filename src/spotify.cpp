@@ -357,6 +357,8 @@ void run()
     GlobalSystemMediaTransportControlsSession cur{nullptr};   // the player being steered
     ULONGLONG next_poll = 0;
     AppleApp apple;
+    double seek_pos = 0;                 // Apple Music: where the last scrub sent it
+    ULONGLONG seek_tick = 0, seek_hold_until = 0;
 
     while (!g_quit) {
         Sleep(50);
@@ -464,36 +466,30 @@ void run()
                 if (const int ms = g_seek_ms.exchange(0)) {
                     const auto tl = s.GetTimelineProperties();
                     const auto pb = s.GetPlaybackInfo();
+                    const bool is_playing = pb.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
                     auto pos = tl.Position();
-                    if (pb.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-                        pos += winrt::clock::now() - tl.LastUpdatedTime();
-                    auto target = pos + std::chrono::milliseconds(ms);
-                    if (target.count() < 0) target = {};
-                    if (target >= tl.EndTime()) s.TrySkipNextAsync().get();
-                    else {
-                        bool moved = false;
-                        const bool allowed = pb.Controls().IsPlaybackPositionEnabled();
-                        try {
-                            moved = s.TryChangePlaybackPositionAsync(target.count()).get();
-                        } catch (winrt::hresult_error const& e) {
-                            L("media: scrubbing failed (0x%08X)", (unsigned)e.code().value);
-                        }
-                        const double to_s = std::chrono::duration<double>(target - tl.StartTime()).count();
-                        if (cur_target == 2 && is_apple_app(aumid)) {
-                            // The Apple Music app often ignores this: check, and move its own slider if it did.
-                            Sleep(250);
-                            const auto tl2 = s.GetTimelineProperties();
-                            auto p2 = tl2.Position();
-                            if (s.GetPlaybackInfo().PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-                                p2 += winrt::clock::now() - tl2.LastUpdatedTime();
-                            const double at_s = std::chrono::duration<double>(p2 - tl2.StartTime()).count();
-                            const double len_s = std::chrono::duration<double>(tl.EndTime() - tl.StartTime()).count();
-                            L("media: Apple Music scrub to %.0f s: allowed %d, accepted %d, now at %.0f s", to_s, allowed, moved, at_s);
-                            if (std::fabs(at_s - to_s) > 2.0 && !apple_uia_seek_any(to_s, len_s))
-                                L("media: couldn't move Apple Music's progress slider either");
-                        } else if (!moved) {
+                    if (is_playing) pos += winrt::clock::now() - tl.LastUpdatedTime();
+                    const double len_s = std::chrono::duration<double>(tl.EndTime() - tl.StartTime()).count();
+                    double from_s = std::chrono::duration<double>(pos - tl.StartTime()).count();
+                    if (cur_target == 2 && is_apple_app(aumid)) {
+                        // The Apple Music app ignores seek requests and reports its new position late:
+                        // move its own slider and count from where we sent it for a few seconds.
+                        if (seek_hold_until > GetTickCount64())
+                            from_s = seek_pos + (is_playing ? (GetTickCount64() - seek_tick) / 1000.0 : 0);
+                        const double to_s = std::max(0.0, from_s + ms / 1000.0);
+                        if (len_s > 0 && to_s >= len_s) s.TrySkipNextAsync().get();
+                        else if (apple_uia_seek_any(to_s, len_s)) {
+                            seek_pos = to_s;
+                            seek_tick = GetTickCount64();
+                            seek_hold_until = seek_tick + 3000;
+                            next_poll = 0;
+                        } else L("media: couldn't move Apple Music's progress slider");
+                    } else {
+                        auto target = pos + std::chrono::milliseconds(ms);
+                        if (target.count() < 0) target = {};
+                        if (target >= tl.EndTime()) s.TrySkipNextAsync().get();
+                        else if (!s.TryChangePlaybackPositionAsync(target.count()).get())
                             L("media: this player doesn't allow scrubbing");
-                        }
                     }
                 }
                 // Volume (Custom's volume and the distance fade when you're out of the car).
@@ -536,7 +532,9 @@ void run()
                 g_state.title = narrow(title);
                 g_state.artist = narrow(artist);
                 g_state.len_s = std::chrono::duration<double>(tl.EndTime() - tl.StartTime()).count();
-                g_state.pos_s = std::clamp(std::chrono::duration<double>(pos - tl.StartTime()).count(), 0.0, g_state.len_s);
+                double at_s = std::chrono::duration<double>(pos - tl.StartTime()).count();
+                if (seek_hold_until > GetTickCount64()) at_s = seek_pos + (playing ? (GetTickCount64() - seek_tick) / 1000.0 : 0);
+                g_state.pos_s = std::clamp(at_s, 0.0, g_state.len_s);
                 g_state.song_id = song_id;
             }
         } catch (...) {
