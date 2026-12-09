@@ -83,7 +83,7 @@ std::vector<std::wstring> mixer_names(const std::wstring& aumid)
 }
 
 // Sets (or, with restore, puts back) the volume of the player's audio sessions.
-void set_mixer_volume(const std::vector<std::wstring>& names, float v)
+void set_mixer_volume(const std::vector<std::wstring>& names, float v, bool unmute = false)
 {
     IMMDeviceEnumerator* en = nullptr;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
@@ -116,6 +116,7 @@ void set_mixer_volume(const std::vector<std::wstring>& names, float v)
                             ISimpleAudioVolume* vol = nullptr;
                             if (SUCCEEDED(ctl->QueryInterface(__uuidof(ISimpleAudioVolume), reinterpret_cast<void**>(&vol)))) {
                                 vol->SetMasterVolume(std::clamp(v, 0.0f, 1.0f), nullptr);
+                                if (unmute) vol->SetMute(FALSE, nullptr);
                                 vol->Release();
                             }
                         }
@@ -201,6 +202,9 @@ void run()
     bool was_active = false, launched = false, logged_none = false;
     float applied_vol = -1.f;
     int last_play = -1;
+    bool you_paused = false;      // you paused Spotify in the app while Custom played it
+    bool seen_playing = false;    // playing at the last look
+    bool unmute_next = false;     // unmute it with the next volume change
     ULONGLONG next_poll = 0;
 
     while (!g_quit) {
@@ -237,6 +241,10 @@ void run()
             // Becoming / leaving the source: leaving pauses it and gives the player its full volume back.
             if (active != was_active) {
                 was_active = active;
+                if (active) {
+                    unmute_next = true;   // picked as the source: a Spotify muted in the mixer gets unmuted
+                    applied_vol = -1.f;
+                }
                 if (!active) {
                     s.TryPauseAsync().get();
                     set_mixer_volume(names, 1.0f);
@@ -252,12 +260,26 @@ void run()
                     cmds.swap(g_cmds);
                 }
                 for (auto& c : cmds) c(s);
-                // Play / pause with the game, the car and the radio.
+                // Play / pause with the game, the car and the radio. Picking Spotify (or Custom becoming heard)
+                // starts it; Custom stopping being heard (car radio off, out of range, game paused) pauses it.
+                // A pause you make in the Spotify app while Custom plays it is kept until you press play there.
                 const int want = g_want_play ? 1 : 0;
-                if (want != last_play) {
+                const bool is_playing =
+                    s.GetPlaybackInfo().PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+                if (last_play == -1) {
+                    // Just became the source. At game start (not heard yet) whatever plays is left alone.
                     last_play = want;
-                    if (want) s.TryPlayAsync().get(); else s.TryPauseAsync().get();
+                    you_paused = false;
+                    if (want && !is_playing) s.TryPlayAsync().get();
+                } else if (want != last_play) {
+                    last_play = want;
+                    if (!want && is_playing) s.TryPauseAsync().get();
+                    else if (want && !is_playing && !you_paused) s.TryPlayAsync().get();
+                } else if (want && seen_playing && !is_playing) {
+                    you_paused = true;   // you paused it in the app while Custom played it
                 }
+                if (is_playing) you_paused = false;
+                seen_playing = is_playing;
                 // Scrubbing.
                 if (const int ms = g_seek_ms.exchange(0)) {
                     const auto tl = s.GetTimelineProperties();
@@ -273,9 +295,10 @@ void run()
                 }
                 // Volume (Custom's volume and the distance fade when you're out of the car).
                 const float v = g_volume.load();
-                if (std::fabs(v - applied_vol) > 0.004f) {
+                if (std::fabs(v - applied_vol) > 0.004f || unmute_next) {
                     applied_vol = v;
-                    set_mixer_volume(names, v);
+                    set_mixer_volume(names, v, unmute_next);
+                    unmute_next = false;
                 }
             }
 

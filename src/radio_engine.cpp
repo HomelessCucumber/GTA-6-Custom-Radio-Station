@@ -8,6 +8,8 @@
 #include "radio_engine.hpp"
 #include "tags.hpp"
 #include "spotify.hpp"
+#include "game_audio.hpp"
+#include "spotify_capture.hpp"
 
 #include <windows.h>
 #include <mmsystem.h>
@@ -15,6 +17,7 @@
 #include <objbase.h>
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -503,6 +506,7 @@ public:
     void flush()
     {
         if (dev_) waveOutReset(dev_);   // marks all queued buffers done
+        game_feed_flush();              // the game's copy too: play the new audio at once
     }
 
     // Returns a free buffer's sample pointer, or nullptr after waiting up to wait_ms.
@@ -521,16 +525,20 @@ public:
         return nullptr;
     }
 
-    void submit(size_t frames, int volume, float extra = 1.0f)
+    void submit(size_t frames, int volume, float extra = 1.0f, const SpatialParams& sp = {})
     {
         if (!cur_) return;
         // Perceptual curve: volume 0..100 -> gain 0..1 squared; extra is ramped across the buffer.
         const float g = (volume / 100.0f) * (volume / 100.0f);
         const size_t n = frames * ch_;
         const float from = last_extra_, step = frames ? (extra - from) / (float)frames : 0.f;
-        for (size_t f = 0; f < frames; ++f) {
-            const float k = g * (from + step * (float)f);
-            for (unsigned c = 0; c < ch_; ++c) cur_->data[f * ch_ + c] = (int16_t)(cur_->data[f * ch_ + c] * k);
+        auto gain_at = [&](size_t f) { return g * (from + step * (float)f); };
+        if (ch_ == 2) {
+            dsp_.prepare(rate_);
+            dsp_.process(cur_->data.data(), frames, sp, gain_at);
+        } else {
+            for (size_t f = 0; f < frames; ++f)
+                for (unsigned c = 0; c < ch_; ++c) cur_->data[f * ch_ + c] = (int16_t)(cur_->data[f * ch_ + c] * gain_at(f));
         }
         last_extra_ = extra;
         cur_->hdr.dwBufferLength = (DWORD)(n * 2);
@@ -541,6 +549,7 @@ public:
 
 private:
     float last_extra_ = 1.0f;
+    SpatialDsp dsp_;
     struct Buf {
         std::vector<int16_t> data;
         WAVEHDR hdr{};
@@ -718,13 +727,17 @@ void RadioEngine::worker()
         const int cur_st = station_.load();
         const bool spot = is_spotify(cur_st);
         spotify_set_active(spot);
-        if (!spot) spot_song = 0;   // coming back to Spotify shows its song again
+        if (!spot) { spot_song = 0; spotcap_set(false, 0.0f); }   // coming back to Spotify shows its song again
         if (spot) {
             if (src) { src.reset(); out.flush(); src_gen = -1; src_station = -1; }
             if (was_playing) { out.pause(); was_playing = false; }
             spotify_set_playing(playing_ && GetTickCount64() - hb_ms_.load() <= 300);
             const float v = volume_.load() / 100.0f;
-            spotify_set_volume(v * v * gain_.load());
+            // Through the game: Spotify's sound is recorded and fed to Custom like local music, and the app
+            // itself is turned down so it isn't heard directly. If recording doesn't work, it plays directly.
+            const bool feed = game_feed_.load();
+            spotcap_set(feed, v * v);
+            spotify_set_volume(feed && !spotcap_failed() ? kSpotifyQuietVolume : v * v * gain_.load());
             const SpotifyState sp = spotify_state();
             if (!sp.found && spot_song != ~0u) {
                 spot_song = ~0u;
@@ -835,7 +848,7 @@ void RadioEngine::worker()
             log_("custom-radio: [%s] %s", narrow(s.name).c_str(), src->title.c_str());
             src->title_changed = false;
             publish_title(src->title, src->song, src->artist);
-            if (!out.matches(src->channels, src->rate) && !out.open(src->channels, src->rate)) {
+            if (!out.matches(2, src->rate) && !out.open(2, src->rate)) {
                 log_("custom-radio: could not open audio output (%u Hz, %u ch)", src->rate, src->channels);
                 src.reset();
                 Sleep(1000);
@@ -874,12 +887,25 @@ void RadioEngine::worker()
             if (r == 0) break;
             got += r;
         }
+        // The device is always stereo (so the sound can be placed left/right): widen a mono source.
+        if (src->channels == 1)
+            for (size_t f = got; f-- > 0;) buf[f * 2] = buf[f * 2 + 1] = buf[f];
         if (src->title_changed) {
             src->title_changed = false;
             log_("custom-radio: [%s] %s", narrow(stations_[src_station].name).c_str(), src->title.c_str());
             publish_title(src->title, src->song, src->artist);
         }
-        if (got > 0) { out.submit(got, volume_.load(), gain_.load()); played += got; np_pos_ = played; }
+        if (got > 0) {
+            if (game_feed_.load()) {
+                const float v = volume_.load() / 100.0f;
+                game_feed_push(buf, got, src->rate, v * v);
+                out.submit(got, 0, 0.0f);   // silent: the output only keeps time
+            } else {
+                out.submit(got, volume_.load(), gain_.load(), spatial());
+            }
+            played += got;
+            np_pos_ = played;
+        }
         if (got < frames && station_gen_.load() == src_gen) {
             // Track finished (local) or stream dropped: open the next one.
             if (is_stream(src_station)) {
