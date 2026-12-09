@@ -166,8 +166,78 @@ BOOL CALLBACK enum_win(HWND h, LPARAM lp)
     auto* ws = reinterpret_cast<WinSearch*>(lp);
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
-    if (ws->pids.count(pid) && IsWindowVisible(h)) ws->wins.push_back(h);
+    wchar_t title[256] = {};
+    GetWindowTextW(h, title, 255);
+    // The app's own windows, and Store-app frames (ApplicationFrameHost) titled "Apple Music" / "Mini Player".
+    const std::wstring t = title;
+    if (ws->pids.count(pid) || t.find(L"Apple Music") != std::wstring::npos || t.find(L"Mini Player") != std::wstring::npos ||
+        t.find(L"MiniPlayer") != std::wstring::npos)
+        ws->wins.push_back(h);
     return TRUE;
+}
+
+int g_diag = 0;   // detailed search log, the first few tries only
+
+std::string describe(HWND h)
+{
+    wchar_t title[128] = {}, cls[128] = {};
+    GetWindowTextW(h, title, 127);
+    GetClassNameW(h, cls, 127);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    char buf[400];
+    snprintf(buf, sizeof buf, "'%s' class %s pid %lu%s%s", narrow(title).c_str(), narrow(cls).c_str(), pid,
+             IsWindowVisible(h) ? "" : " hidden", IsIconic(h) ? " minimized" : "");
+    return buf;
+}
+
+// Writes up to 60 named elements under a window (only while searching, the first few tries).
+void dump_ids(IUIAutomationElement* w)
+{
+    IUIAutomationCondition* c = nullptr;
+    g_uia->CreateTrueCondition(&c);
+    if (!c) return;
+    IUIAutomationElementArray* arr = nullptr;
+    std::string line;
+    int shown = 0, total = 0;
+    if (SUCCEEDED(w->FindAll(TreeScope_Descendants, c, &arr)) && arr) {
+        arr->get_Length(&total);
+        for (int i = 0; i < total && shown < 60; ++i) {
+            IUIAutomationElement* e = nullptr;
+            if (FAILED(arr->GetElement(i, &e)) || !e) continue;
+            const std::string id = narrow(id_of(e));
+            if (!id.empty()) {
+                ++shown;
+                std::string nm = narrow(name_of(e));
+                if (nm.size() > 30) nm.resize(30);
+                const std::string item = id + (nm.empty() ? "" : "='" + nm + "'");
+                if (line.size() + item.size() > 160) { L("apple:     ids: %s", line.c_str()); line.clear(); }
+                line += (line.empty() ? "" : ", ") + item;
+            }
+            e->Release();
+        }
+        arr->Release();
+    }
+    c->Release();
+    if (!line.empty()) L("apple:     ids: %s", line.c_str());
+    L("apple:     (%d elements under this window)", total);
+}
+
+// Looks for the player bar under one window: Mini Player panel or TransportBar.
+bool try_window(IUIAutomationElement* w, IUIAutomationElement*& bar)
+{
+    std::wstring n = name_of(w);
+    n.erase(std::remove(n.begin(), n.end(), L' '), n.end());
+    if (n == L"MiniPlayer") {
+        if (IUIAutomationElement* p = find(w, TreeScope_Descendants, UIA_ClassNamePropertyId, L"InputSiteWindowClass")) {
+            release(bar);
+            g_panel = p;
+            g_mini = true;
+            return true;
+        }
+    }
+    if (!bar) bar = find(w, TreeScope_Descendants, UIA_AutomationIdPropertyId, L"TransportBar");
+    return false;
 }
 
 // The app's player bar: the Mini Player first (it always shows the times), else TransportBar.
@@ -177,27 +247,67 @@ bool find_panel()
     WinSearch ws;
     ws.pids = apple_pids();
     if (ws.pids.empty()) return false;
+    const bool diag = g_diag < 3;
+    ++g_diag;
     EnumWindows(enum_win, reinterpret_cast<LPARAM>(&ws));
+    if (diag) {
+        std::string p;
+        for (DWORD id : ws.pids) p += std::to_string(id) + " ";
+        L("apple: search: AppleMusic.exe pid %s, %zu candidate window(s)", p.c_str(), ws.wins.size());
+    }
     IUIAutomationElement* bar = nullptr;
     for (HWND h : ws.wins) {
         IUIAutomationElement* w = nullptr;
-        if (FAILED(g_uia->ElementFromHandle(h, &w)) || !w) continue;
-        std::wstring n = name_of(w);
-        n.erase(std::remove(n.begin(), n.end(), L' '), n.end());
-        if (n == L"MiniPlayer") {
-            if (IUIAutomationElement* p = find(w, TreeScope_Descendants, UIA_ClassNamePropertyId, L"InputSiteWindowClass")) {
-                release(bar);
-                g_panel = p;
-                g_mini = true;
-                w->Release();
-                return true;
-            }
-        } else if (!bar) {
-            bar = find(w, TreeScope_Descendants, UIA_AutomationIdPropertyId, L"TransportBar");
+        const HRESULT hr = g_uia->ElementFromHandle(h, &w);
+        if (FAILED(hr) || !w) {
+            if (diag) L("apple:   %s: no UI Automation element (0x%08X)", describe(h).c_str(), (unsigned)hr);
+            continue;
         }
+        const bool mini = try_window(w, bar);
+        if (diag) L("apple:   %s: automation name '%s'%s", describe(h).c_str(), narrow(name_of(w)).c_str(),
+                    mini ? " -> Mini Player" : bar ? " -> player bar found" : "");
+        if (diag && g_diag == 1 && !mini && !bar && IsWindowVisible(h)) dump_ids(w);
         w->Release();
+        if (mini) return true;
     }
-    if (!bar) return false;
+    // Same as the Apple Music status apps: the desktop's children that belong to the app.
+    if (!bar) {
+        IUIAutomationElement* desk = nullptr;
+        if (SUCCEEDED(g_uia->GetRootElement(&desk)) && desk) {
+            for (DWORD pid : ws.pids) {
+                VARIANT v;
+                VariantInit(&v);
+                v.vt = VT_I4;
+                v.lVal = (LONG)pid;
+                IUIAutomationCondition* c = nullptr;
+                g_uia->CreatePropertyCondition(UIA_ProcessIdPropertyId, v, &c);
+                if (!c) continue;
+                IUIAutomationElementArray* arr = nullptr;
+                if (SUCCEEDED(desk->FindAll(TreeScope_Children, c, &arr)) && arr) {
+                    int n = 0;
+                    arr->get_Length(&n);
+                    if (diag) L("apple:   desktop has %d element(s) of pid %lu", n, pid);
+                    for (int i = 0; i < n && !g_panel; ++i) {
+                        IUIAutomationElement* w = nullptr;
+                        if (FAILED(arr->GetElement(i, &w)) || !w) continue;
+                        const bool mini = try_window(w, bar);
+                        if (diag) L("apple:   desktop element '%s'%s", narrow(name_of(w)).c_str(),
+                                    mini ? " -> Mini Player" : bar ? " -> player bar found" : "");
+                        w->Release();
+                    }
+                    arr->Release();
+                }
+                c->Release();
+                if (g_panel) break;
+            }
+            desk->Release();
+        }
+        if (g_panel) { release(bar); return true; }
+    }
+    if (!bar) {
+        if (diag) L("apple: search: no player bar in any Apple Music window");
+        return false;
+    }
     g_panel = bar;
     g_mini = false;
     return true;
