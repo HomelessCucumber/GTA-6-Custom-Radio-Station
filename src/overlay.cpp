@@ -209,8 +209,10 @@ void capsule(Canvas& c, float ax, float ay, float bx, float by, float rad, const
     }
 }
 
-// Draws text through a grayscale mask (GDI can't write alpha): soft shadow, then white.
-void text(Canvas& c, HFONT font, const std::string& s, int x, int y, int align, float fade = 1.f)
+// Draws text through a grayscale mask (GDI can't write alpha): soft shadow, then white
+// (or the grey `shade`, without the shadow when `shadow` is false).
+void text(Canvas& c, HFONT font, const std::string& s, int x, int y, int align, float fade = 1.f, float shade = 1.f,
+          bool shadow = true)
 {
     memset(c.mask, 0, (size_t)c.w * c.h * 4);
     HGDIOBJ of = SelectObject(c.mdc, font);
@@ -224,9 +226,9 @@ void text(Canvas& c, HFONT font, const std::string& s, int x, int y, int align, 
     TextOutA(c.mdc, tx, ty, s.c_str(), (int)s.size());
     SelectObject(c.mdc, of);
     const int sh = std::max(1, th / 14);   // shadow offset
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = shadow ? 0 : 1; pass < 2; ++pass) {
         const int ox = pass == 0 ? sh : 0, oy = pass == 0 ? sh : 0;
-        const float v = pass == 0 ? 0.f : 1.f, k = (pass == 0 ? 0.6f : 1.f) * fade;
+        const float v = pass == 0 ? 0.f : shade, k = (pass == 0 ? 0.6f : 1.f) * fade;
         for (int yy = std::max(0, ty); yy < std::min(c.h, ty + th); ++yy) {
             const int dy = yy + oy;
             if (dy < 0 || dy >= c.h) continue;
@@ -411,7 +413,7 @@ void run()
         }
         const float vh = std::max(40.f, s.vol_h * sh), vw = std::max(4.f, bh * 1.6f);
         const float vgap = fpx * 0.9f;                       // song bar -> volume bar
-        const int pad = fpx * 4;                             // room for the times on both sides
+        const int pad = fpx * 7;                             // room for the times and the LT / RT prompts
         const int top = fpx;                                 // room above the song bar
         const int ww = (int)std::ceil(bw) + pad * 2;
         const int wh = top + (int)std::ceil(bh + vgap + vh) + fpx * 2;
@@ -422,9 +424,9 @@ void run()
         const int fill_px = song ? (int)std::lround(bw * pos / s.len_s) : 0;
         const int vol_a = (int)(vol_k * 32);
         char key[200];
-        snprintf(key, sizeof key, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%08x%08x", wx, wy, ww, wh, song, fill_px, (int)pos,
+        snprintf(key, sizeof key, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%08x%08x,%d", wx, wy, ww, wh, song, fill_px, (int)pos,
                  (int)s.len_s, s.vol, vol_a, *reinterpret_cast<const uint32_t*>(s.fill),
-                 *reinterpret_cast<const uint32_t*>(s.back));
+                 *reinterpret_cast<const uint32_t*>(s.back), (int)s.xbox_names);
         if (key != last_key) {
             last_key = key;
             canvas.resize(ww, wh);
@@ -434,8 +436,21 @@ void run()
                 capsule(canvas, x0 + rad, cy, x0 + bw - rad, cy, rad, s.back);
                 if (fill_px > 0) capsule(canvas, x0 + rad, cy, x0 + std::max((float)fill_px, bh) - rad, cy, rad, s.fill);
                 const int gap = std::max(6, fpx / 2);
-                text(canvas, font, mmss(pos), (int)x0 - gap, (int)cy, 1);
-                text(canvas, font, mmss(s.len_s), (int)(x0 + bw) + gap, (int)cy, 0);
+                const std::string lt = mmss(pos), rt = mmss(s.len_s);
+                text(canvas, font, lt, (int)x0 - gap, (int)cy, 1);
+                text(canvas, font, rt, (int)(x0 + bw) + gap, (int)cy, 0);
+                // Scrub buttons, like the wheel's LB / RB prompts: LT left of the time, RT right of the length.
+                static const uint8_t kPill[4] = {238, 238, 238, 242}, kEdge[4] = {0, 0, 0, 115};
+                auto pill = [&](float edge, const char* t, bool right) {
+                    const SIZE ts = text_extent(font, t);
+                    const float th = (float)ts.cy, pw = ts.cx + th * 0.7f, ph = th * 1.05f, r = ph / 2;
+                    const float px = right ? edge : edge - pw;
+                    capsule(canvas, px + r, cy, px + pw - r, cy, r + 1.5f, kEdge);
+                    capsule(canvas, px + r, cy, px + pw - r, cy, r, kPill);
+                    text(canvas, font, t, (int)(px + pw / 2), (int)cy, 2, 1.f, 0.08f, false);
+                };
+                pill(x0 - gap - text_extent(font, lt).cx - gap, s.xbox_names ? "LT" : "L2", false);
+                pill(x0 + bw + gap + text_extent(font, rt).cx + gap, s.xbox_names ? "RT" : "R2", true);
             }
             if (vol_a > 0) {
                 const float k = vol_a / 32.f, vr = vw / 2.f;
