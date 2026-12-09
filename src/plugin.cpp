@@ -608,6 +608,46 @@ bool g_custom_live = false;            // in a vehicle, radio on, Custom tuned (
 int g_song_state = 0;                  // progress bar: 0 = not set up, 1 = running, 2 = unavailable
 bool g_bar_show_last = false;
 
+unsigned long long g_source_ms = 0;    // when the music source was switched (shown on screen briefly)
+vise::NativeHandle g_custom_veh{};     // the car Custom was playing in (kept after getting out)
+bool g_outside_last = false;
+double g_outside_grace = 0.0;
+int g_game_vol = -1;                   // game stations' volume 0..100 (-1 = not loaded yet)
+int g_game_vol_applied = -1;           // last value set on g_game_vol_veh
+vise::NativeHandle g_game_vol_veh{};
+double g_game_vol_timer = 0.0;
+unsigned long long g_vol_ms = 0;       // last volume change (for the volume bar)
+int g_vol_shown = 0;                   // value the volume bar shows
+int g_vol_dir = 0;                     // D-pad held: +1 / -1
+double g_vol_repeat = 0.0;
+int g_radio_on_last = -1;
+
+void poll_pad()
+{
+    g_pad_prev = g_pad_now;
+    g_pad_now = 0;
+    if (!g_xinput) return;
+    for (DWORD i = 0; i < 4; ++i) {
+        XINPUT_STATE st{};
+        if (g_xinput(i, &st) == ERROR_SUCCESS) {
+            g_pad_now = st.Gamepad.wButtons;
+            g_lt = st.Gamepad.bLeftTrigger;
+            g_rt = st.Gamepad.bRightTrigger;
+            return;
+        }
+    }
+}
+
+bool pad_combo(WORD combo)
+{
+    if (!combo) return false;
+    return (g_pad_now & combo) == combo && (g_pad_prev & combo) != combo;
+}
+
+// ---- state ---------------------------------------------------------------------------------
+Config g_cfg;
+fm::RadioEngine g_engine;
+
 // "RB + A", "D-pad Left", ... for the controls box.
 std::string pad_name(WORD w)
 {
@@ -649,45 +689,6 @@ std::vector<std::pair<std::string, std::string>> controls_list(bool custom)
     if (custom && g_cfg.pad_next && g_engine.station_count() > 1) c.push_back({"Next music source", pad_name(g_cfg.pad_next)});
     return c;
 }
-unsigned long long g_source_ms = 0;    // when the music source was switched (shown on screen briefly)
-vise::NativeHandle g_custom_veh{};     // the car Custom was playing in (kept after getting out)
-bool g_outside_last = false;
-double g_outside_grace = 0.0;
-int g_game_vol = -1;                   // game stations' volume 0..100 (-1 = not loaded yet)
-int g_game_vol_applied = -1;           // last value set on g_game_vol_veh
-vise::NativeHandle g_game_vol_veh{};
-double g_game_vol_timer = 0.0;
-unsigned long long g_vol_ms = 0;       // last volume change (for the volume bar)
-int g_vol_shown = 0;                   // value the volume bar shows
-int g_vol_dir = 0;                     // D-pad held: +1 / -1
-double g_vol_repeat = 0.0;
-int g_radio_on_last = -1;
-
-void poll_pad()
-{
-    g_pad_prev = g_pad_now;
-    g_pad_now = 0;
-    if (!g_xinput) return;
-    for (DWORD i = 0; i < 4; ++i) {
-        XINPUT_STATE st{};
-        if (g_xinput(i, &st) == ERROR_SUCCESS) {
-            g_pad_now = st.Gamepad.wButtons;
-            g_lt = st.Gamepad.bLeftTrigger;
-            g_rt = st.Gamepad.bRightTrigger;
-            return;
-        }
-    }
-}
-
-bool pad_combo(WORD combo)
-{
-    if (!combo) return false;
-    return (g_pad_now & combo) == combo && (g_pad_prev & combo) != combo;
-}
-
-// ---- state ---------------------------------------------------------------------------------
-Config g_cfg;
-fm::RadioEngine g_engine;
 bool g_engine_started = false;
 vise_handle_t g_tick{};
 bool g_tick_registered = false;
