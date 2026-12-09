@@ -104,7 +104,7 @@ struct Config {
     WORD pad_pause = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_X;
     WORD pad_next_track = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_A;
     WORD pad_prev_track = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_B;
-    WORD pad_next = XINPUT_GAMEPAD_RIGHT_SHOULDER | XINPUT_GAMEPAD_Y;   // next music source (Local / YouTube links)
+    WORD pad_next = 0;   // next music source (Local / YouTube links), any time; X on the open wheel does it too
     WORD pad_prev = 0;
     WORD pad_vol_up = 0, pad_vol_down = 0, pad_shuffle = 0;
     WORD pad_scrub_hold = XINPUT_GAMEPAD_DPAD_LEFT;   // hold this, then RT/LT scrub
@@ -116,6 +116,7 @@ struct Config {
     uint32_t bar_color = 0xFF8C00FF;                  // RRGGBBAA
     bool wheel_volume = true;                         // D-pad up/down on the open radio wheel = volume
     WORD pad_wheel_vol_up = XINPUT_GAMEPAD_Y, pad_wheel_vol_down = XINPUT_GAMEPAD_B;
+    WORD pad_wheel_source = XINPUT_GAMEPAD_X;          // next music source while the wheel is open
     int  volume_step = 5;
     int  game_radio_volume = 100;                     // game stations, 0..100
     float vol_bar_height = 0.085f;
@@ -229,8 +230,10 @@ const char kDefaultIni[] =
     "youtube_auto_update=1\n"
     "; songs are kept in the cache folder after their first play, up to this many MB (0 = no cache)\n"
     "youtube_cache_mb=2048\n"
-    "; switch music source on Custom (Local Music / each YouTube link)\n"
-    "pad_next_source=RB+Y\n"
+    "; switch music source on Custom (Local Music / each YouTube link): X with the radio wheel open,\n"
+    "; or these buttons / keys at any time\n"
+    "pad_wheel_source=X\n"
+    "pad_next_source=\n"
     "pad_prev_source=\n"
     "key_next_source=PGDN\n"
     "key_prev_source=PGUP\n";
@@ -400,6 +403,7 @@ Config load_config(const std::wstring& path)
         else if (k == "PAD_TOGGLE") c.pad_toggle = parse_pad(v);
         else if (k == "PAD_NEXT" || k == "PAD_NEXT_SOURCE") c.pad_next = parse_pad(v);
         else if (k == "PAD_PREV" || k == "PAD_PREV_SOURCE") c.pad_prev = parse_pad(v);
+        else if (k == "PAD_WHEEL_SOURCE") c.pad_wheel_source = parse_pad(v);
         else if (k == "YOUTUBE_AUTO_DOWNLOAD") c.yt_auto_download = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_UPDATE") c.yt_auto_update = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_CACHE_MB") c.yt_cache_mb = atoi(v.c_str());
@@ -464,7 +468,7 @@ const char kDefaultYoutube[] =
     "# GTA6 Custom Radio - YouTube / YouTube Music links\n"
     "#\n"
     "# One link per line: a playlist, an album or a single video. YouTube Music links work too.\n"
-    "# Each link is a music source on the Custom station (switch with RB+Y or Page Down).\n"
+    "# Each link is a music source on the Custom station (switch with X on the radio wheel, or Page Down).\n"
     "# You can put a name before a link:\n"
     "#   Chill Mix=https://music.youtube.com/playlist?list=...\n"
     "# Lines starting with # are ignored. Restart the game after editing this file.\n"
@@ -1023,6 +1027,15 @@ void VISE_CALL on_tick(void*, double dt)
         const bool up = g_cfg.wheel_volume && wheel_open && held(g_cfg.pad_wheel_vol_up);
         const bool down = g_cfg.wheel_volume && wheel_open && held(g_cfg.pad_wheel_vol_down);
         if (!wheel_open) g_vol_ms = 0;   // the volume bar goes with the wheel
+        // X on the open wheel: next music source on Custom (not with a bumper: RB+X is pause).
+        if (wheel_open && g_custom_live && g_engine.station_count() > 1 && pad_combo(g_cfg.pad_wheel_source) &&
+            (g_pad_now & shoulders) == 0) {
+            g_engine.next_station();
+            announce();
+            g_saved_station = g_engine.station_index();
+            save_state();
+            g_source_ms = GetTickCount64();
+        }
         const int dir = up == down ? 0 : (up ? 1 : -1);
         bool step_now = false;
         if (dir != g_vol_dir) { g_vol_dir = dir; step_now = dir != 0; g_vol_repeat = 0.45; }
