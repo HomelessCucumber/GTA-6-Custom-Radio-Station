@@ -1,6 +1,17 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 Play your own music (MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or Spotify on it.
 
+### 1.3.1 (hotfix)
+
+- **DualSense / DualShock 4 buttons now work with the mod when another Xbox-style controller is present**,
+  such as the virtual one from `vise-mnk.asi` (bundled with VISE). Before, the mod only read that virtual
+  controller, so buttons like Square on the radio wheel did nothing. Thanks to gcardoso93 for reporting it.
+- **Larp users:** rename `plugins\vise-mnk.asi` to `vise-mnk.asi.off`. Larp has its own mouse-and-keyboard
+  controls (F10 → Controls), and vise-mnk adds a second set on top, which makes mouse, keyboard and
+  controller input act strangely. Updating VISE may put the file back; rename it again if so.
+
+**Updating from 1.3.0:** replace `gta6-custom-radio.asi`. Nothing else changes.
+
 ### 1.3.0 fixes
 
 - With VISE's overlay off, the fallback window now shows the controls box and source-name notification.
