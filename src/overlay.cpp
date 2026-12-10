@@ -314,7 +314,10 @@ void run()
             vol_k = age < s.vol_hold_s ? 1.f : std::max(0.f, 1.f - (age - s.vol_hold_s) / 0.5f);
         }
         const bool song = s.show && s.len_s > 0;
-        const bool bridged = GetTickCount64() - g_bridge_frame_ms.load() < 500;   // drawn in-game instead
+        // Drawn in-game instead. Once VISE's overlay has drawn, this window stays off for the session:
+        // a pause in its frames means the game itself stopped drawing (a hitch, a freeze), and drawing
+        // here then put a second copy over the frozen picture.
+        const bool bridged = g_bridge_frame_ms.load() != 0;
         const bool ingame = !bridged && have && !IsIconic(game) && fg_pid == GetCurrentProcessId();
         const bool show = ingame && (song || vol_k > 0);
 

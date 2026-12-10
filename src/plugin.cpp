@@ -156,6 +156,7 @@ struct Config {
     std::string apple_music_player = "auto";
     bool apple_music_launch = true;
     float spotify_boost = 0.0f;                       // dB on top of Spotify's automatic level
+    float music_boost = 6.0f;                         // dB on Custom heard through the game (game_sound=1)
 };
 
 const char kDefaultIni[] =
@@ -171,6 +172,9 @@ const char kDefaultIni[] =
     ";     distance, walls). Needs custom-index.lsix next to this file; dj-index.lsix there also keeps\n"
     ";     the DJ quiet on Custom. 0 = the plugin plays it itself (the settings marked [own player]).\n"
     "game_sound=1\n"
+    "; extra loudness in dB for Custom through the game (game_sound=1): the game plays radio quieter\n"
+    "; than the plugin's own player. A limiter keeps loud songs from distorting. 0 = none.\n"
+    "music_boost=6\n"
     "; [own player] 1 = remove the copied station's songs so only your music plays on Custom\n"
     "; (with game_sound=1 the songs stay: the game plays them and your music replaces them)\n"
     "silence_clone=1\n"
@@ -495,6 +499,7 @@ Config load_config(const std::wstring& path)
         else if (k == "APPLE_MUSIC") c.apple_music = atoi(v.c_str()) != 0;
 #endif
         else if (k == "APPLE_MUSIC_PLAYER") { c.apple_music_player = v; for (auto& ch : c.apple_music_player) ch = (char)tolower((unsigned char)ch); }
+        else if (k == "MUSIC_BOOST") c.music_boost = (float)atof(v.c_str());
         else if (k == "SPOTIFY_BOOST") c.spotify_boost = (float)atof(v.c_str());
         else if (k == "APPLE_MUSIC_LAUNCH") c.apple_music_launch = atoi(v.c_str()) != 0;
         else if (k == "YOUTUBE_AUTO_DOWNLOAD") c.yt_auto_download = atoi(v.c_str()) != 0;
@@ -1636,6 +1641,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         sc.apple_launch = g_cfg.apple_music_launch;
         fm::spotify_start(&logf, sc);
         fm::spotcap_set_boost_db(g_cfg.spotify_boost);
+        fm::game_feed_set_boost_db(g_cfg.music_boost);
         fm::spotcap_start(&logf);
     }
     if (!yt_urls.empty()) {
