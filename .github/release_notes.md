@@ -1,6 +1,19 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 Play your own music (MP3, FLAC, WAV, OGG, MP4 / M4A / AAC), YouTube / YouTube Music playlists, or Spotify on it.
 
+### New in 1.5.1
+
+- **MP4, M4A and AAC music files** play on Custom: put them in your `music` folder like your other songs.
+  MP4 videos work too, Custom plays their sound. Title and artist come from the files' tags, and song
+  loudness (ReplayGain tags or measured) works for them as well. Windows decodes these files itself, so
+  nothing extra is downloaded (Windows "N" editions need Microsoft's free Media Feature Pack).
+- **An installer:** `Install-GTA6-Custom-Radio.cmd` (a separate download on this page, and in the zip).
+  Close the game, double-click it and pick your runner folder: it installs or updates VISE to its latest
+  version (with VISE's own installer) and installs or updates this mod. Your `radio.ini`, YouTube links,
+  music, logo and cache are kept. Run it again any time to update both.
+
+**Updating from 1.5.0:** replace `gta6-custom-radio.asi`, or run the installer.
+
 ### New in 1.5.0
 
 - **Songs play at the same loudness (ReplayGain).** Quiet and loud songs in your music folder and your
