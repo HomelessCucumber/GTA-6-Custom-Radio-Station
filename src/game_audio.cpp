@@ -113,20 +113,6 @@ std::atomic<unsigned long long> g_custom_song_ms{0};   // when Custom's current 
 std::atomic<bool> g_custom_playing{false};              // Custom is heard (your car or a speaker near you)
 std::atomic<long long> g_dj_muted{0};
 
-// When the DJ can talk on Custom: an intro starts as the game's song starts, an end-of-song line near its
-// end (or just as the next song starts, before the game reports the new song's length). Other sounds that
-// look like the DJ's recordings (the horn, sirens, alarms are in the same part of the game's files) are left
-// alone in the middle of a song.
-constexpr double kIntroWindow = 20.0;   // seconds after the song starts
-constexpr double kEndWindow = 30.0;     // seconds before the song ends
-
-bool dj_can_talk(double into)
-{
-    const float len = g_custom_len.load();
-    if (into < 0 || len <= 0) return true;              // song timing unknown: behave as before
-    return into <= kIntroWindow || into >= len - kEndWindow;
-}
-
 // Test builds: every packet that matches the DJ list goes to dj-matches.txt, so recordings that aren't the
 // DJ (horn, siren, alarm) can be found and taken out of dj-index.lsix.
 #ifndef GTA6CR_DJ_MATCH_LOG
@@ -187,7 +173,6 @@ struct Stream {
     uint32_t packets = 0, matched = 0, replaced = 0, item = 0, ch = 0;
     bool dj = false;                 // silenced as Custom's DJ
     bool dj_noted = false;           // "left alone" logged once
-    bool dj_skip = false;            // matched the DJ list when the DJ can't talk: not the DJ, left alone
     unsigned long long last_ms = 0;  // last packet
     bool ever_item = false;
 };
@@ -297,21 +282,17 @@ void analyse(Stream& s, uint64_t skey, const uint8_t* c, uint32_t frames, uint32
                 const unsigned long long song_ms = g_custom_song_ms.load();
                 const double into = song_ms ? (now - song_ms) / 1000.0 : -1.0;
                 static std::atomic<int> s_dj_logs{300};
-                const char* action = s.dj ? "muted" : s.dj_skip ? "not-dj" : "left";
-                if (!s.dj && !s.dj_skip) {
-                    if (g_custom_playing.load() && dj_can_talk(into)) {
+                const char* action = s.dj ? "muted" : "left";
+                if (!s.dj) {
+                    // The DJ list holds only the DJ's own lines, so a match while Custom is near is the DJ.
+                    // (A window around the song's start and end was tried: the song's start time isn't
+                    // known well enough, and it let real DJ lines through.)
+                    if (g_custom_playing.load()) {
                         s.dj = true;
                         action = "muted";
                         ++g_dj_muted;
                         if (g_log && s_dj_logs.fetch_sub(1) > 0)
                             g_log("game-sound: silenced Custom's DJ (%s), %.1f s into Custom's song",
-                                  which == 1 ? "end-of-song line" : "song intro", into);
-                    } else if (g_custom_playing.load()) {
-                        s.dj_skip = true;
-                        action = "not-dj";
-                        if (g_log && s_dj_logs.fetch_sub(1) > 0)
-                            g_log("game-sound: a sound like the DJ's %s, %.1f s into Custom's song: the DJ doesn't talk "
-                                  "then, so it's another sound (horn, siren...); left alone",
                                   which == 1 ? "end-of-song line" : "song intro", into);
                     } else if (!s.dj_noted && g_log && s_dj_logs.fetch_sub(1) > 0) {
                         s.dj_noted = true;

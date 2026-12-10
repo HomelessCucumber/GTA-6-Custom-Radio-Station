@@ -1,6 +1,29 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 Play your own music (MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or Spotify on it.
 
+### New in 1.5.0
+
+- **Songs play at the same loudness (ReplayGain).** Quiet and loud songs in your music folder and your
+  YouTube playlists are evened out, so no song is hard to hear and none blasts. Custom uses a song's
+  ReplayGain tag when it has one, otherwise it measures the song once in the background and remembers the
+  result (`loudness.txt`). A limiter keeps songs that are turned up from distorting. Spotify already does
+  this itself. Fixes issue #14 (a ReplayGain function), requested by Mr-Zenix.
+
+  **To change it:** close the game, open `plugins\gta6-custom-radio\radio.ini` in Notepad and change:
+  - `level_target=-12`: how loud songs are brought, in LUFS. Higher is louder (`-10`), lower is quieter
+    (`-16`).
+  - `level_mode=track`: or `album`, to keep the loud and quiet songs of an album that has album
+    ReplayGain tags.
+  - `level_songs=1`: `0` turns it off.
+
+  See "Song loudness" in `README.txt`.
+- **The DJ's end-of-song lines are muted reliably again.** 1.4.0 could let one play now and then. Horns,
+  car alarms and sirens still play normally. Follow-up to issue #13 (car horn doesn't play sound on
+  Custom), reported by xRunePT.
+
+**Updating from 1.4.0:** replace `gta6-custom-radio.asi`. The new settings are added to your `radio.ini`
+automatically. Updating from an older version: also replace `dj-index.lsix` in `plugins\gta6-custom-radio\`.
+
 ### New in 1.4.0
 
 - **Other cars and places can play Custom** (thanks to Switchbladd, PR #11). Other drivers, shops, bars and

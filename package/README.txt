@@ -249,6 +249,32 @@ The buttons themselves stay the same, only their names change: Cross = A, Circle
 Square = X, Triangle = Y, L1/R1 = LB/RB, L2/R2 = LT/RT. You can also write the PlayStation names
 when you change buttons in radio.ini, for example pad_next_track=R1+CROSS.
 
+Song loudness (ReplayGain)
+--------------------------
+
+Songs from different sources are often mastered at very different levels: one can be hard to
+hear while the next one blasts. Custom evens this out for your own music and YouTube songs, so
+every song plays at about the same loudness. (Spotify does this itself.)
+
+- If a song has a ReplayGain tag (for example from foobar2000, MusicBrainz Picard or Mp3tag),
+  Custom uses it right away.
+- Otherwise Custom measures the song once, the way ReplayGain does, on a low-priority thread in
+  the background: the song you're playing first, then the rest of your music folder and your
+  downloaded YouTube songs. The results are kept in loudness.txt, so later sessions don't
+  measure again. A song played before it's measured adjusts a moment after it starts.
+- A limiter keeps songs that are turned up from distorting.
+
+Settings in radio.ini (close the game, change them, start it again):
+
+    level_songs=1      on (the default). 0 = songs play at their own loudness.
+    level_target=-12   how loud songs are brought, in LUFS. Higher is louder (-10), lower is
+                       quieter (-16). If Custom sounds quieter than you'd like, try -10.
+    level_mode=track   every song on its own. album = songs with album ReplayGain tags keep the
+                       loud and quiet songs of their album as the artist made them.
+
+radio.log shows each song's loudness and the change, for example
+"level: Song: measured -7.7 LUFS, gain -4.3 dB".
+
 How often other cars play Custom
 --------------------------------
 
@@ -330,6 +356,11 @@ General
   game_sound   (default: 1)
       In wheel mode, 1 uses the game's sound engine and needs custom-index.lsix.
       0 uses the mod's own player, including the outside-car and spatial settings.
+
+  level_songs, level_target, level_mode   (defaults: 1, -12, track)
+      Even out how loud songs are (your music and YouTube); see "Song loudness" above.
+      level_songs=0 turns it off. level_target is the loudness in LUFS (higher = louder).
+      level_mode=album uses album ReplayGain tags when a song has them.
 
   music_boost   (default: 6)
       Extra loudness in dB for Custom through the game's sound (game_sound=1). A limiter
@@ -508,6 +539,8 @@ FILES THE MOD WRITES
 - plugins\gta6-custom-radio\youtube.txt: your YouTube links.
 - plugins\gta6-custom-radio\tools\: yt-dlp, deno and ffmpeg (only if you use YouTube).
 - plugins\gta6-custom-radio\cache\: YouTube songs kept after they play. Safe to delete at any time.
+- plugins\gta6-custom-radio\loudness.txt: how loud each song measured (song loudness). Safe to
+  delete: songs are measured again.
 
 KNOWN LIMITATIONS
 -----------------
