@@ -1,4 +1,5 @@
 # Fingerprints (dj-index.lsix keys) heard as sounds that aren't Back Country's DJ: the car horn, car alarm
+# (all of these were in the horn/alarm bank that the DJ list no longer reads at all; kept as a record)
 # and a police siren sound, found with a test build's dj-matches.txt (issue #13). Each key's whole
 # 12-packet block is left out of dj-index.lsix. One hex key per line; add more the same way.
 # Test 1 (one car): horn, car alarm, a siren sound.

@@ -67,7 +67,8 @@ uint32_t crc32(const uint8_t* p, size_t n)
 }
 
 // The DJ's own recordings (dj-index.lsix, made from the game's audio files by make_dj_index.py):
-// 1 = Back Country's DJ lines at the end of songs, 2 = its song intros.
+// 1 = Back Country's DJ lines at the end of songs. (2 was taken for song intros, but that part of the
+// game's files is its horn and car alarm bank; the list no longer contains it.)
 std::vector<std::pair<uint64_t, uint32_t>> g_dj_index;
 
 uint32_t index_find(const std::vector<std::pair<uint64_t, uint32_t>>& index, uint64_t key)
