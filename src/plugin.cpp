@@ -34,6 +34,7 @@
 #include "spotify_capture.hpp"
 #include "youtube.hpp"
 #include "spotify.hpp"
+#include "level.hpp"
 
 #include <vise_game.hpp>
 
@@ -158,6 +159,9 @@ struct Config {
     bool apple_music_launch = true;
     float spotify_boost = 0.0f;                       // dB on top of Spotify's automatic level
     float music_boost = 6.0f;                         // dB on Custom heard through the game (game_sound=1)
+    bool level_songs = true;                          // even out how loud songs are (ReplayGain / measured)
+    float level_target = -12.0f;                      // LUFS every song is brought to
+    bool level_album = false;                         // level_mode=album: prefer album gain tags
     std::string world_genre = "any";                  // cars / world radios pick Custom: any, a genre, or none
     int world_share = 10;                             // world_genre=any: percent of picks that become Custom
 };
@@ -178,6 +182,16 @@ const char kDefaultIni[] =
     "; extra loudness in dB for Custom through the game (game_sound=1): the game plays radio quieter\n"
     "; than the plugin's own player. A limiter keeps loud songs from distorting. 0 = none.\n"
     "music_boost=6\n"
+    "; Even out how loud your songs are (local music and YouTube; Spotify does this itself): every song is\n"
+    "; brought to about the same loudness, so a quiet song isn't drowned out and a loud one doesn't blast.\n"
+    "; Uses a song's ReplayGain tag when it has one, otherwise measures the song once in the background\n"
+    "; (the results are kept in loudness.txt). 1 = on, 0 = songs play at their own loudness.\n"
+    "level_songs=1\n"
+    "; the loudness songs are brought to, in LUFS: higher (e.g. -10) = louder, lower (e.g. -16) = quieter\n"
+    "level_target=-12\n"
+    "; track = every song on its own. album = songs with album ReplayGain tags keep their album's own\n"
+    ";         loud and quiet parts (songs without album tags are leveled on their own)\n"
+    "level_mode=track\n"
     "; Passing cars and radios in the world (shops, bars, parked cars) pick their station by genre.\n"
     "; any (the default) = whatever they like, world_share percent of them play Custom, with your music.\n"
     "; Or give Custom one of the game's genres: drivers and places that like it sometimes play Custom.\n"
@@ -531,6 +545,9 @@ Config load_config(const std::wstring& path)
 #endif
         else if (k == "APPLE_MUSIC_PLAYER") { c.apple_music_player = v; for (auto& ch : c.apple_music_player) ch = (char)tolower((unsigned char)ch); }
         else if (k == "MUSIC_BOOST") c.music_boost = (float)atof(v.c_str());
+        else if (k == "LEVEL_SONGS") c.level_songs = atoi(v.c_str()) != 0;
+        else if (k == "LEVEL_TARGET") c.level_target = std::clamp((float)atof(v.c_str()), -30.0f, -5.0f);
+        else if (k == "LEVEL_MODE") c.level_album = upper(v) == "ALBUM";
         else if (k == "WORLD_GENRE") c.world_genre = v;
         else if (k == "WORLD_SHARE") c.world_share = atoi(v.c_str());
         else if (k == "SPOTIFY_BOOST") c.spotify_boost = (float)atof(v.c_str());
@@ -1684,6 +1701,13 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     for (size_t i = 0; i < stations.size(); ++i)
         if (!g_saved_source.empty() && narrow(stations[i].name) == g_saved_source) start = (int)i;
     logf("custom-radio: Custom starts on its last source: %s", narrow(stations[start].name).c_str());
+    {
+        fm::LevelConfig lc;
+        lc.on = g_cfg.level_songs;
+        lc.target = g_cfg.level_target;
+        lc.album = g_cfg.level_album;
+        fm::level_start(&logf, dir, lc, files);
+    }
     g_engine.start(&logf, std::move(stations), std::move(files), g_cfg.shuffle, g_cfg.volume, start);
     if (g_cfg.spotify || g_cfg.apple_music) {
         fm::SpotifyConfig sc;
@@ -1750,6 +1774,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     fm::world_mix_uninstall();
     fm::game_audio_uninstall();
     fm::ds_pad_stop();
+    fm::level_stop();
     if (g_engine_started) g_engine.stop();
     fm::spotcap_stop();
     fm::spotify_stop();
