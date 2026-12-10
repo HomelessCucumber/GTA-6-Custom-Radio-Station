@@ -144,7 +144,8 @@ void match_note(uint64_t stream_key, uint64_t key, uint32_t which, double into, 
                  t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, (unsigned long long)stream_key,
                  (unsigned long long)key, which == 1 ? "end" : "intro", into, g_custom_len.load(),
                  g_custom_playing.load() ? 1 : 0, action);
-    if (++g_match_lines % 64 == 0) std::fflush(g_match_file);
+    ++g_match_lines;
+    std::fflush(g_match_file);   // matches are rare now; keep each one even if the game is closed abruptly
 }
 
 // 0: not Custom's song. 1: Custom's song. 2: Custom's song, but a real station plays the very same song
