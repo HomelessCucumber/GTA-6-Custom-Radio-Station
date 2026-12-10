@@ -12,6 +12,10 @@ Play your own music (MP3, FLAC, WAV, OGG, MP4 / M4A / AAC), YouTube / YouTube Mu
   version (with VISE's own installer) and installs or updates this mod. Your `radio.ini`, YouTube links,
   music, logo and cache are kept. Run it again any time to update both.
 
+- **ViceMods 6 users:** the README now says where your music and YouTube links go. ViceMods keeps the mod in
+  `<GTA VI folder>\vicemods\plugins\vicemods\vise-menu\vise\plugins\gta6-custom-radio\`: put your songs in its
+  `music` folder and your links in its `youtube.txt`.
+
 **Updating from 1.5.0:** replace `gta6-custom-radio.asi`, or run the installer.
 
 ### New in 1.5.0

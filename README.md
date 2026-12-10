@@ -91,6 +91,26 @@ time the game starts, your `plugins\gta6-fm` folder (settings and music) is move
 **Uninstalling:** delete `plugins\gta6-custom-radio.asi` and the `plugins\gta6-custom-radio` folder.
 The mod doesn't change any game files or saves; everything happens in memory while the game runs.
 
+### ViceMods 6
+
+If you got the mod through **ViceMods 6**, ViceMods installs it inside its own copy of VISE, in your GTA VI
+folder (the one with the game's `.rpf` files), not in your runner folder. The mod's folder is:
+
+```
+<GTA VI folder>\vicemods\plugins\vicemods\vise-menu\vise\plugins\gta6-custom-radio\
+```
+
+- **Music:** put your songs in the `music` folder there:
+  `<GTA VI folder>\vicemods\plugins\vicemods\vise-menu\vise\plugins\gta6-custom-radio\music\`
+- **YouTube / YouTube Music playlists:** put your links in `youtube.txt` there:
+  `<GTA VI folder>\vicemods\plugins\vicemods\vise-menu\vise\plugins\gta6-custom-radio\youtube.txt`
+- **Settings and your own logo:** `radio.ini` and `logo.png` go in the same folder, and `radio.log` is there too.
+
+For example, with the game in `D:\Games\GTA 6`, the music folder is
+`D:\Games\GTA 6\vicemods\plugins\vicemods\vise-menu\vise\plugins\gta6-custom-radio\music\`.
+Restart the game after adding music or links. Everywhere this README says `plugins\gta6-custom-radio\`,
+ViceMods users use this folder instead.
+
 ---
 
 ## How to use
@@ -196,6 +216,7 @@ Custom plays the music files in `plugins\gta6-custom-radio\music\` (MP3, FLAC, W
 MP4 videos work too: Custom plays their sound. MP4, M4A and AAC are decoded by Windows itself (on
 Windows "N" editions that needs Microsoft's free Media Feature Pack).
 Sub-folders are scanned too. Restart the game after adding music, because the folder is read at startup.
+With ViceMods 6, the music folder is somewhere else; see [ViceMods 6](#vicemods-6).
 
 Song names come from the files' own tags (ID3 in MP3, Vorbis comments in FLAC and OGG, INFO or ID3
 in WAV, iTunes-style tags in MP4 and M4A) and show as **Artist - Title**. A file without tags shows its file name instead. The song
@@ -204,7 +225,8 @@ artist lines like the game's stations (see `song_lines`), and written to `radio.
 
 ### YouTube and YouTube Music
 
-1. Start the game once; the mod creates `plugins\gta6-custom-radio\youtube.txt`.
+1. Start the game once; the mod creates `plugins\gta6-custom-radio\youtube.txt` (with ViceMods 6, it's in
+   another folder; see [ViceMods 6](#vicemods-6)).
 2. Put your links in it, one per line: playlists, albums or single videos, from YouTube or YouTube
    Music. You can put a name before a link: `Chill Mix=https://music.youtube.com/playlist?list=...`
 3. Restart the game. Each link becomes a music source on Custom.

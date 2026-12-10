@@ -69,6 +69,25 @@ plugins\gta6-custom-radio automatically. The mod stays off while the old gta6-fm
 Uninstalling: delete plugins\gta6-custom-radio.asi and the plugins\gta6-custom-radio folder. The mod doesn't change
 any game files or saves; everything happens in memory while the game runs.
 
+ViceMods 6
+----------
+
+If you got the mod through ViceMods 6, ViceMods installs it inside its own copy of VISE, in your
+GTA VI folder (the one with the game's .rpf files), not in your runner folder. The mod's folder is:
+
+    <GTA VI folder>\vicemods\plugins\vicemods\vise-menu\vise\plugins\gta6-custom-radio\
+
+- Music: put your songs in the music folder there:
+    <GTA VI folder>\vicemods\plugins\vicemods\vise-menu\vise\plugins\gta6-custom-radio\music\
+- YouTube / YouTube Music playlists: put your links in youtube.txt there:
+    <GTA VI folder>\vicemods\plugins\vicemods\vise-menu\vise\plugins\gta6-custom-radio\youtube.txt
+- Settings and your own logo: radio.ini and logo.png go in the same folder, and radio.log is there too.
+
+For example, with the game in D:\Games\GTA 6, the music folder is
+D:\Games\GTA 6\vicemods\plugins\vicemods\vise-menu\vise\plugins\gta6-custom-radio\music\
+Restart the game after adding music or links. Everywhere this README says plugins\gta6-custom-radio\,
+ViceMods users use this folder instead.
+
 HOW TO USE
 ----------
 
@@ -179,7 +198,8 @@ artist lines like the game's stations (see song_lines), and written to radio.log
 YouTube and YouTube Music
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-1. Start the game once; the mod creates plugins\gta6-custom-radio\youtube.txt.
+1. Start the game once; the mod creates plugins\gta6-custom-radio\youtube.txt (with ViceMods 6,
+   it's in another folder; see ViceMods 6 above).
 2. Put your links in it, one per line: playlists, albums or single videos, from YouTube or
    YouTube Music. You can put a name before a link:
    Chill Mix=https://music.youtube.com/playlist?list=...
