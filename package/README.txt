@@ -5,7 +5,7 @@ GTA6 CUSTOM RADIO
 Your own radio station on GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 
 GTA6 Custom Radio adds a Custom station to the radio wheel. On it you can play your own music
-(MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or Spotify (desktop app or web player)
+(MP3, FLAC, WAV, OGG, MP4 / M4A / AAC), YouTube / YouTube Music playlists, or Spotify (desktop app or web player)
 while you drive. Custom has its own name on the wheel. By default it uses the game's own
 sound engine, so it sounds like a car radio, and speakers in the world can play it too.
 
@@ -166,11 +166,13 @@ before.
 Your music
 ~~~~~~~~~~
 
-Custom plays the music files in plugins\gta6-custom-radio\music\ (MP3, FLAC, WAV, OGG).
+Custom plays the music files in plugins\gta6-custom-radio\music\ (MP3, FLAC, WAV, OGG, MP4, M4A,
+AAC). MP4 videos work too: Custom plays their sound. MP4, M4A and AAC are decoded by Windows itself
+(on Windows "N" editions that needs Microsoft's free Media Feature Pack).
 Sub-folders are scanned too. Restart the game after adding music, because the folder is read at startup.
 
 Song names come from the files' own tags (ID3 in MP3, Vorbis comments in FLAC and OGG, INFO or ID3
-in WAV) and show as "Artist - Title". A file without tags shows its file name instead. The song
+in WAV, iTunes-style tags in MP4 and M4A) and show as "Artist - Title". A file without tags shows its file name instead. The song
 playing on Custom is shown on the radio wheel under the station name, on the wheel's own title and
 artist lines like the game's stations (see song_lines), and written to radio.log.
 

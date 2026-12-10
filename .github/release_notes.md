@@ -1,5 +1,5 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
-Play your own music (MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or Spotify on it.
+Play your own music (MP3, FLAC, WAV, OGG, MP4 / M4A / AAC), YouTube / YouTube Music playlists, or Spotify on it.
 
 ### New in 1.5.0
 

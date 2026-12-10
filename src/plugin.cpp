@@ -14,7 +14,7 @@
 //
 // Files (created on first run next to the plugin):   plugins\gta6-custom-radio\
 //   radio.ini     settings + key/button bindings
-//   music\        your own mp3 / flac / wav / ogg files (sub-folders scanned)
+//   music\        your own mp3 / flac / wav / ogg / mp4 / m4a / aac files (sub-folders scanned)
 //   logo.png      optional: Custom's logo on the wheel (see custom_logo.cpp)
 //   radio.log     this plugin's log (also mirrored into vise.log)
 

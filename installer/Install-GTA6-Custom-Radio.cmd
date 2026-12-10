@@ -465,7 +465,7 @@ function Invoke-Install([string]$preselected) {
     Write-Ok 'All done.'
     Write-Host ''
     Write-Host '  Next:' -ForegroundColor White
-    Write-Host "    1. Put your music (MP3, FLAC, WAV, OGG) in:  $data\music" -ForegroundColor Gray
+    Write-Host "    1. Put your music (MP3, FLAC, WAV, OGG, MP4, M4A) in:  $data\music" -ForegroundColor Gray
     Write-Host "    2. Optional: YouTube / YouTube Music links in $data\youtube.txt" -ForegroundColor Gray
     Write-Host '    3. Start the game, get in a car and pick Custom on the radio wheel.' -ForegroundColor Gray
     Write-Host "    Settings: $data\radio.ini   Help: $data\README.txt" -ForegroundColor Gray
