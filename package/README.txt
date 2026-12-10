@@ -310,6 +310,16 @@ General
       Extra loudness in dB for Custom through the game's sound (game_sound=1). A limiter
       keeps loud songs from distorting. 0 = none.
 
+  world_genre   (default: any)
+      With game_sound=1, passing cars and world radios (shops, bars, parked cars) play Custom
+      too. any = whatever their taste, world_share percent of the time. A genre (for example
+      modern_hip_hop) = only those whose taste suits it. none = never. The genres are listed
+      in radio.ini.
+
+  world_share   (default: 10)
+      With world_genre=any, percent of the stations picked for cars and places that become
+      Custom (0-100). Places and cars set to one fixed station keep it.
+
   play_from_radios, radio_range, radio_volume   (defaults: 1, 15, 0.8)
       With game_sound=0, play from world radios tuned to Custom. Range is in metres and
       radio_volume is the level next to the radio (0-1).
