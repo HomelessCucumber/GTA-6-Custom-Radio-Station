@@ -83,3 +83,55 @@ jobs:
           git add gta6-custom-radio.asi
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "test build from ${GITHUB_SHA}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" test-build
+
+  installer-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer parses
+        shell: pwsh
+        run: |
+          $src = Get-Content -Raw installer/Install-GTA6-Custom-Radio.cmd
+          $m = '#__GTA6CR_' + 'PS_START__'
+          $code = $src.Substring($src.IndexOf($m) + $m.Length)
+          $errs = $null; $tokens = $null
+          [void][System.Management.Automation.Language.Parser]::ParseInput($code, [ref]$tokens, [ref]$errs)
+          if ($errs.Count) { $errs | ForEach-Object { Write-Host "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
+          Write-Host "parsed OK"
+
+      - name: Install, update and uninstall into a test runner folder
+        shell: pwsh
+        env:
+          GTA6CR_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'Larp'
+          $bin = Join-Path $root 'bin'
+          New-Item -ItemType Directory -Force $bin | Out-Null
+          Set-Content (Join-Path $bin 'larp.exe') 'test'
+          $cmd = (Resolve-Path installer/Install-GTA6-Custom-Radio.cmd).Path
+          function Run($a) { & cmd.exe /c "`"$cmd`" $a"; if ($LASTEXITCODE -ne 0) { throw "installer exit $LASTEXITCODE for: $a" } }
+
+          Run "/install `"$root`""
+          $must = 'xinput1_4.dll','vise_core.dll','vise-bundle.json','vise.ini','plugins\gta6-custom-radio.asi',
+                  'plugins\gta6-custom-radio\custom-index.lsix','plugins\gta6-custom-radio\dj-index.lsix',
+                  'plugins\gta6-custom-radio\radio.ini','plugins\gta6-custom-radio\youtube.txt',
+                  'plugins\gta6-custom-radio\README.txt','plugins\gta6-custom-radio\.installed-version',
+                  'plugins\gta6-custom-radio\music'
+          foreach ($f in $must) { if (-not (Test-Path (Join-Path $bin $f))) { throw "missing after install: $f" } }
+          if (-not (Select-String -Path (Join-Path $bin 'vise.ini') -Pattern '^\s*enable_overlay\s*=\s*true' -Quiet)) { throw 'vise.ini has no enable_overlay = true' }
+          if (Get-ChildItem -Recurse $bin -Filter *.zip) { throw 'a zip was left in the runner folder' }
+          Write-Host "VISE: $((Get-Content (Join-Path $bin 'vise-bundle.json') -Raw | ConvertFrom-Json).version)  mod: $(Get-Content (Join-Path $bin 'plugins\gta6-custom-radio\.installed-version'))"
+
+          # Update: your settings stay.
+          Add-Content (Join-Path $bin 'plugins\gta6-custom-radio\radio.ini') 'volume=77 ; mine'
+          Run "/install `"$bin`""
+          if (-not (Select-String -Path (Join-Path $bin 'plugins\gta6-custom-radio\radio.ini') -Pattern 'volume=77 ; mine' -SimpleMatch -Quiet)) { throw 'update overwrote radio.ini' }
+
+          # Uninstall: the plugin goes, your folder stays (no questions asked), VISE stays.
+          Run "/uninstall `"$bin`""
+          if (Test-Path (Join-Path $bin 'plugins\gta6-custom-radio.asi')) { throw 'asi still there after uninstall' }
+          if (-not (Test-Path (Join-Path $bin 'plugins\gta6-custom-radio\radio.ini'))) { throw 'uninstall deleted the settings' }
+          if (-not (Test-Path (Join-Path $bin 'vise_core.dll'))) { throw 'uninstall removed VISE' }
+          Write-Host 'installer test passed'
+
