@@ -112,6 +112,41 @@ std::atomic<unsigned long long> g_custom_song_ms{0};   // when Custom's current 
 std::atomic<bool> g_custom_playing{false};              // Custom is heard (your car or a speaker near you)
 std::atomic<long long> g_dj_muted{0};
 
+// When the DJ can talk on Custom: an intro starts as the game's song starts, an end-of-song line near its
+// end (or just as the next song starts, before the game reports the new song's length). Other sounds that
+// look like the DJ's recordings (the horn, sirens, alarms are in the same part of the game's files) are left
+// alone in the middle of a song.
+constexpr double kIntroWindow = 20.0;   // seconds after the song starts
+constexpr double kEndWindow = 30.0;     // seconds before the song ends
+
+bool dj_can_talk(double into)
+{
+    const float len = g_custom_len.load();
+    if (into < 0 || len <= 0) return true;              // song timing unknown: behave as before
+    return into <= kIntroWindow || into >= len - kEndWindow;
+}
+
+// Test builds: every packet that matches the DJ list goes to dj-matches.txt, so recordings that aren't the
+// DJ (horn, siren, alarm) can be found and taken out of dj-index.lsix.
+#ifndef GTA6CR_DJ_MATCH_LOG
+#define GTA6CR_DJ_MATCH_LOG 1
+#endif
+FILE* g_match_file = nullptr;
+long g_match_lines = 0;
+constexpr long kMaxMatchLines = 200000;
+
+void match_note(uint64_t stream_key, uint64_t key, uint32_t which, double into, const char* action)
+{
+    if (!g_match_file || g_match_lines >= kMaxMatchLines) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    std::fprintf(g_match_file, "%02d:%02d:%02d.%03d stream=%016llx key=%016llx kind=%s into=%.1f len=%.1f custom=%d %s\n",
+                 t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, (unsigned long long)stream_key,
+                 (unsigned long long)key, which == 1 ? "end" : "intro", into, g_custom_len.load(),
+                 g_custom_playing.load() ? 1 : 0, action);
+    if (++g_match_lines % 64 == 0) std::fflush(g_match_file);
+}
+
 // 0: not Custom's song. 1: Custom's song. 2: Custom's song, but a real station plays the very same song
 // right now (Custom shares Back Country's songs), so the stream could be either.
 int is_custom_song(float len)
@@ -150,6 +185,7 @@ struct Stream {
     uint32_t packets = 0, matched = 0, replaced = 0, item = 0, ch = 0;
     bool dj = false;                 // silenced as Custom's DJ
     bool dj_noted = false;           // "left alone" logged once
+    bool dj_skip = false;            // matched the DJ list when the DJ can't talk: not the DJ, left alone
     unsigned long long last_ms = 0;  // last packet
     bool ever_item = false;
 };
@@ -206,7 +242,7 @@ std::atomic<long long> g_unmatched{0};
 
 // Fingerprints one packet (the packet is the game's input, readable before it is decoded) and decides
 // what happens to its decoded sound. Called with g_st_mu held.
-void analyse(Stream& s, const uint8_t* c, uint32_t frames, uint32_t in_len, uintptr_t in_ptr, uint32_t out_len)
+void analyse(Stream& s, uint64_t skey, const uint8_t* c, uint32_t frames, uint32_t in_len, uintptr_t in_ptr, uint32_t out_len)
 {
     uint8_t pkt[4096];
     if (in_ptr && in_len >= 24 && in_len <= sizeof pkt && seh_copy(pkt, (const void*)in_ptr, in_len)) {
@@ -252,20 +288,35 @@ void analyse(Stream& s, const uint8_t* c, uint32_t frames, uint32_t in_len, uint
         // Custom's DJ: one of the DJ's own recordings while Custom is near you. Nothing else can match:
         // dialogue, people and other stations are different recordings. (A real Back Country radio right
         // next to Custom loses its DJ lines too: they are the same recordings.)
-        if (s.have_prev && !s.dj && !s.custom && !s.ever_item && !g_dj_index.empty()) {
-            if (const uint32_t which = index_find(g_dj_index, (uint64_t)s.prev_crc << 32 | crc)) {
+        if (s.have_prev && !s.custom && !s.ever_item && !g_dj_index.empty()) {
+            const uint64_t key = (uint64_t)s.prev_crc << 32 | crc;
+            if (const uint32_t which = index_find(g_dj_index, key)) {
                 const unsigned long long now = GetTickCount64();
+                const unsigned long long song_ms = g_custom_song_ms.load();
+                const double into = song_ms ? (now - song_ms) / 1000.0 : -1.0;
                 static std::atomic<int> s_dj_logs{300};
-                if (g_custom_playing.load()) {
-                    s.dj = true;
-                    ++g_dj_muted;
-                    if (g_log && s_dj_logs.fetch_sub(1) > 0)
-                        g_log("game-sound: silenced Custom's DJ (%s), %.1f s into Custom's song",
-                              which == 1 ? "end-of-song line" : "song intro", (now - g_custom_song_ms.load()) / 1000.0);
-                } else if (!s.dj_noted && g_log && s_dj_logs.fetch_sub(1) > 0) {
-                    s.dj_noted = true;
-                    g_log("game-sound: the DJ's recording plays but Custom isn't near you; left alone");
+                const char* action = s.dj ? "muted" : s.dj_skip ? "not-dj" : "left";
+                if (!s.dj && !s.dj_skip) {
+                    if (g_custom_playing.load() && dj_can_talk(into)) {
+                        s.dj = true;
+                        action = "muted";
+                        ++g_dj_muted;
+                        if (g_log && s_dj_logs.fetch_sub(1) > 0)
+                            g_log("game-sound: silenced Custom's DJ (%s), %.1f s into Custom's song",
+                                  which == 1 ? "end-of-song line" : "song intro", into);
+                    } else if (g_custom_playing.load()) {
+                        s.dj_skip = true;
+                        action = "not-dj";
+                        if (g_log && s_dj_logs.fetch_sub(1) > 0)
+                            g_log("game-sound: a sound like the DJ's %s, %.1f s into Custom's song: the DJ doesn't talk "
+                                  "then, so it's another sound (horn, siren...); left alone",
+                                  which == 1 ? "end-of-song line" : "song intro", into);
+                    } else if (!s.dj_noted && g_log && s_dj_logs.fetch_sub(1) > 0) {
+                        s.dj_noted = true;
+                        g_log("game-sound: the DJ's recording plays but Custom isn't near you; left alone");
+                    }
                 }
+                match_note(skey, key, which, into, action);
             }
         }
         s.prev_crc = crc;
@@ -332,7 +383,7 @@ HRESULT hooked_enqueue(void* h, const uint8_t* cmd, uint32_t* total)
     {
         std::lock_guard<std::mutex> lk(g_st_mu);
         Stream& s = g_streams[key];
-        analyse(s, c, frames, in_len, in_ptr, out_len);
+        analyse(s, key, c, frames, in_len, in_ptr, out_len);
         if ((s.custom || s.dj) && out_ptr && frames) {
             auto& q = g_pending[h];
             if (q.size() >= kMaxPending) q.pop_front();
@@ -448,8 +499,18 @@ bool game_audio_install(LogFn log, const std::wstring& index_path)
         std::wstring dj = index_path;
         const size_t slash = dj.find_last_of(L"\\/");
         dj = (slash == std::wstring::npos ? std::wstring() : dj.substr(0, slash + 1)) + L"dj-index.lsix";
-        if (load_index(dj, g_dj_index))
+        if (load_index(dj, g_dj_index)) {
             log("game-sound: DJ silencer ready (%zu fingerprints of the DJ's own recordings)", g_dj_index.size());
+#if GTA6CR_DJ_MATCH_LOG
+            const std::wstring ml = dj.substr(0, dj.size() - wcslen(L"dj-index.lsix")) + L"dj-matches.txt";
+            g_match_file = _wfopen(ml.c_str(), L"a");
+            if (g_match_file) {
+                std::fprintf(g_match_file, "# new session\n");
+                std::fflush(g_match_file);
+                log("game-sound: test build: sounds matching the DJ list are written to dj-matches.txt");
+            }
+#endif
+        }
         else
             log("game-sound: dj-index.lsix missing; the DJ is not silenced");
     }
@@ -459,6 +520,10 @@ bool game_audio_install(LogFn log, const std::wstring& index_path)
 void game_audio_uninstall()
 {
     g_on = false;
+    {
+        std::lock_guard<std::mutex> lk(g_st_mu);
+        if (g_match_file) { std::fclose(g_match_file); g_match_file = nullptr; }
+    }
     if (g_slot) {
         void* old = nullptr;
         patch(g_slot, reinterpret_cast<void*>(g_next.load()), &old);
