@@ -37,6 +37,15 @@ with open(archive, 'rb') as f:
                 prev = None
                 p += 1
         print(f"file {'AB'[tag - 1]}: {packets} packets in {chains} runs")
+# Sounds that aren't the DJ but sit among its recordings (horn, alarm, siren): see dj-not-dj.txt.
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from drop_dj_runs import drop, load_keys
+not_dj = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dj-not-dj.txt')
+if os.path.exists(not_dj):
+    before = len(index)
+    index = drop(index, load_keys(not_dj))
+    print(f"dj-not-dj.txt: {before - len(index)} fingerprint pairs of other sounds left out")
 with open(out, 'wb') as o:
     o.write(b'LSIX' + struct.pack('<II', 1, len(index)))
     for k in sorted(index):
