@@ -25,6 +25,7 @@ Play your own music (MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or
 
 - **Works on Larp-Nerr V4.1.** The mod now finds the game when Nerr's "no vignette when aiming or moving
   fast" option is on. Before, it couldn't, and the game got stuck on a black screen while loading.
+  Fixes issue #8 (black screen on Larp-Nerr v4.0+), reported by xRunePT.
 - **Spotify no longer picks up other apps' players.** Apps that show web pages inside themselves (like the
   OBS replay viewer, Discord or Teams) were taken for the Spotify web player. They're ignored now, so the
   Spotify source opens the Spotify app as it should.
@@ -35,10 +36,12 @@ Play your own music (MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or
 
 - **DualSense / DualShock 4 buttons now work with the mod when another Xbox-style controller is present**,
   such as the virtual one from `vise-mnk.asi` (bundled with VISE). Before, the mod only read that virtual
-  controller, so buttons like Square on the radio wheel did nothing. Thanks to gcardoso93 for reporting it.
+  controller, so buttons like Square on the radio wheel did nothing. Fixes issue #7 (DualSense buttons and M&K break
+  with vise-mnk on Larp), reported by gcardoso93.
 - **Larp users:** rename `plugins\vise-mnk.asi` to `vise-mnk.asi.off`. Larp has its own mouse-and-keyboard
   controls (F10 → Controls), and vise-mnk adds a second set on top, which makes mouse, keyboard and
-  controller input act strangely. Updating VISE may put the file back; rename it again if so.
+  controller input act strangely. Updating VISE may put the file back; rename it again if so. Also from
+  issue #7, reported by gcardoso93.
 
 **Updating from 1.3.0:** replace `gta6-custom-radio.asi`. Nothing else changes.
 
@@ -93,7 +96,8 @@ YouTube playback uses yt-dlp, which YouTube's terms of service don't allow; use 
 
 ### 1.1.1 (hotfix)
 - Fixed: Custom stopped when you got out of the car with the engine still running. It now stays on
-  and fades with distance, like the game's radio.
+  and fades with distance, like the game's radio. Fixes issue #1 (song keeps playing after leaving the
+  car with the engine on), reported by gcardoso93.
 
 ### New in 1.1.0
 - **Song title and artist** on the radio wheel, from your files' tags (thanks to gcardoso93).
