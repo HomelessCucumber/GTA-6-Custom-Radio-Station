@@ -249,6 +249,31 @@ The buttons themselves stay the same, only their names change: Cross = A, Circle
 Square = X, Triangle = Y, L1/R1 = LB/RB, L2/R2 = LT/RT. You can also write the PlayStation names
 when you change buttons in radio.ini, for example pad_next_track=R1+CROSS.
 
+How often other cars play Custom
+--------------------------------
+
+With the in-game sound on (game_sound=1, the default), other drivers, shops, bars and parked
+cars sometimes pick Custom and play your music. By default that's about 1 in 10 of the stations
+they pick. To change it:
+
+    1. Close the game.
+    2. Open plugins\gta6-custom-radio\radio.ini in Notepad.
+    3. Find the line world_share=10 and change the number to the percent you want:
+         world_share=5     rarely (about 1 in 20)
+         world_share=10    about 1 in 10 (default)
+         world_share=25    about 1 in 4
+         world_share=50    about half of them
+         world_share=100   every car and place that picks a station
+    4. Save the file and start the game.
+
+The change applies to cars and places as they pick a station, so ones already playing keep their
+station for now. Cars and places that are set to one fixed station never switch to Custom.
+
+- To turn it off: change world_genre=any to world_genre=none. Only you ever tune to Custom.
+- To match a genre instead: set world_genre to one of the game's genres, for example
+  world_genre=modern_hip_hop. Then only drivers and places that like that genre pick Custom, and
+  world_share isn't used. The genres are listed in radio.ini above world_genre.
+
 SETTINGS (PLUGINS\GTA6-CUSTOM-RADIO\RADIO.INI)
 ------------------------------------
 

@@ -81,6 +81,7 @@ The mod doesn't change any game files or saves; everything happens in memory whi
 - **Speakers in the world** tuned to Custom play your music too; see [Through the game's own sound](#through-the-games-own-sound).
 - **Your own logo** on the wheel: drop a `logo.png` in the mod's folder; see [Your own logo](#your-own-logo).
 - **PlayStation button names** on screen: see [PlayStation button names](#playstation-button-names).
+- **How often other cars play Custom:** change `world_share` in `radio.ini`; see [How often other cars play Custom](#how-often-other-cars-play-custom).
 - **Turning the car radio off** silences Custom too, and its buttons stop working until the radio is on again.
 - After you **load a save**, the game usually puts your car back on Custom by itself. If it doesn't,
   pick Custom on the wheel again.
@@ -159,7 +160,8 @@ before.
   doesn't keep your music running.
 - **Cars and places in the world** can play Custom too: drivers and shops pick their station by genre,
   and with `world_genre=any` (the default) `world_share` percent of them (10) play Custom whatever their
-  taste. Or give Custom one genre (`modern_hip_hop`, ...), or `none` for never.
+  taste. Or give Custom one genre (`modern_hip_hop`, ...), or `none` for never. See
+  [How often other cars play Custom](#how-often-other-cars-play-custom).
 - **No DJ, ads or talk:** Custom plays songs only, and the DJ's lines at the end of songs are silenced by
   matching the DJ's recordings (`dj-index.lsix`). Nothing else is: horns, alarms, sirens, dialogue and
   phone calls play as usual. See [Known limitations](#known-limitations) for the shared Back Country recordings.
@@ -265,6 +267,30 @@ The buttons themselves stay the same, only their names change: Cross = A, Circle
 Triangle = Y, L1 / R1 = LB / RB, L2 / R2 = LT / RT. You can also write the PlayStation names when you
 change buttons in `radio.ini`, for example `pad_next_track=R1+CROSS` (see
 [Controller](#controller-xbox-and-playstation)).
+
+### How often other cars play Custom
+
+With the in-game sound on (`game_sound=1`, the default), other drivers, shops, bars and parked cars
+sometimes pick Custom and play your music. By default that's about **1 in 10** of the stations they pick.
+To change it:
+
+1. Close the game.
+2. Open `plugins\gta6-custom-radio\radio.ini` in Notepad.
+3. Find the line `world_share=10` and change the number to the percent you want, for example:
+   - `world_share=5`: rarely (about 1 in 20)
+   - `world_share=10`: about 1 in 10 (default)
+   - `world_share=25`: about 1 in 4
+   - `world_share=50`: about half of them
+   - `world_share=100`: every car and place that picks a station
+4. Save the file and start the game.
+
+The change applies to cars and places as they pick a station, so ones already playing keep their station
+for now. Cars and places that are set to one fixed station never switch to Custom.
+
+- **To turn it off:** change `world_genre=any` to **`world_genre=none`**. Only you ever tune to Custom.
+- **To match a genre instead:** set `world_genre` to one of the game's genres, for example
+  `world_genre=modern_hip_hop`. Then only drivers and places that like that genre pick Custom, and
+  `world_share` isn't used. The genres are listed in `radio.ini` above `world_genre`.
 
 ---
 

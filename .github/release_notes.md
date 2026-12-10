@@ -7,6 +7,12 @@ Play your own music (MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or
   parked cars sometimes pick Custom and play your music. `world_share` sets how often (default `10`, in
   percent), `world_genre` can give Custom a genre instead, and `world_genre=none` turns it off. Needs the
   in-game sound (`game_sound=1`).
+
+  **To change how often:** close the game, open `plugins\gta6-custom-radio\radio.ini` in Notepad, find
+  `world_share=10` and change the number to the percent you want (`5` = rarely, `25` = about 1 in 4,
+  `50` = about half, `100` = every car and place that picks a station). Save and start the game. To turn
+  it off, change `world_genre=any` to `world_genre=none`. See "How often other cars play Custom" in
+  `README.txt`.
 - **Loud songs no longer distort** with `music_boost` at high volume (thanks to Switchbladd, PR #11). The
   limiter now briefly turns loud peaks down instead of bending the sound.
 - **YouTube songs that weren't downloaded yet play again** (thanks to gcardoso93, PR #10). YouTube started
