@@ -305,6 +305,10 @@ General
       In wheel mode, 1 uses the game's sound engine and needs custom-index.lsix.
       0 uses the mod's own player, including the outside-car and spatial settings.
 
+  music_boost   (default: 6)
+      Extra loudness in dB for Custom through the game's sound (game_sound=1). A limiter
+      keeps loud songs from distorting. 0 = none.
+
   play_from_radios, radio_range, radio_volume   (defaults: 1, 15, 0.8)
       With game_sound=0, play from world radios tuned to Custom. Range is in metres and
       radio_volume is the level next to the radio (0-1).
