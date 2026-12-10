@@ -157,6 +157,9 @@ before.
   the song, pause and scrub controls work there too. Use the configured source button (Square / X
   by default) while the menu shows Custom, or Page Down / Page Up. A speaker more than 40 m away
   doesn't keep your music running.
+- **Cars and places in the world** can play Custom too: drivers and shops pick their station by genre,
+  and with `world_genre=any` (the default) `world_share` percent of them (10) play Custom whatever their
+  taste. Or give Custom one genre (`modern_hip_hop`, ...), or `none` for never.
 - **No DJ, ads or talk:** Custom plays songs only, and the DJ's lines over song intros and endings are
   silenced by matching the DJ's recordings (`dj-index.lsix`). The silencer doesn't target dialogue or
   phone calls; see [Known limitations](#known-limitations) for the shared Back Country recordings.
@@ -287,6 +290,8 @@ with `;` are comments.
 | `button_names` | `auto` | Button names on screen: `auto` (from the controller you use), `playstation` or `xbox`. |
 | `game_sound` | `1` | In wheel mode, `1` = Custom is played by the game's own sound engine (car, speakers, outside); needs `custom-index.lsix`. `0` = the mod plays it itself (the settings for outside the car, world radios and 3D sound below apply then). |
 | `music_boost` | `6` | Extra loudness in dB for Custom through the game's sound (`game_sound=1`), since the game plays radio quieter than the mod's own player. A limiter keeps loud songs from distorting. `0` = none. |
+| `world_genre` | `any` | With `game_sound=1`: passing cars and world radios (shops, bars, parked cars) play Custom too. `any` = whatever their taste, `world_share` percent of the time. A genre (e.g. `modern_hip_hop`) = only those whose taste suits it; `none` = never. The genres are listed in `radio.ini`. |
+| `world_share` | `10` | With `world_genre=any`: percent of the stations the game picks for cars and places that become Custom (0-100). Places and cars set to one fixed station keep it. |
 | `mute_game_radio` | `1` | With `game_sound=0`, `1` turns the car's radio volume down while Custom plays. |
 | `silence_clone` | `1` | With `game_sound=0`: `1` = Custom has no game songs of its own, so only your music plays. Leave on. (With `game_sound=1` the game plays the songs and your music replaces them.) |
 | `play_from_radios`, `radio_range`, `radio_volume` | `1`, `15`, `0.8` | With `game_sound=0`: world radios tuned to Custom play your music from where they stand (range in metres, level next to them). |

@@ -379,14 +379,13 @@ std::atomic<float> g_feed_boost{1.0f};
 
 void game_feed_set_boost_db(float db) { g_feed_boost = std::pow(10.0f, std::clamp(db, -12.0f, 18.0f) / 20.0f); }
 
-// Soft limiter: untouched below 0.8, then eases towards 1.0 instead of clipping.
-inline float soft_limit(float x)
-{
-    const float a = std::fabs(x);
-    if (a <= 0.8f) return x;
-    const float y = 0.8f + 0.2f * std::tanh((a - 0.8f) / 0.2f);
-    return x < 0 ? -y : y;
-}
+// Limiter for music_boost: rides the volume instead of bending the wave. When a boosted peak would pass
+// kCeiling the gain drops at once just enough, then comes back up over about a quarter second. (1.3.3
+// bent every sample above 0.8 instead: with +6 dB that squashed loud songs' bass up to 30% of the time,
+// which sounded "bass boosted".) Same gain on both channels, so the stereo picture stays put.
+constexpr float kCeiling = 0.95f;
+float g_lim_gain = 1.0f;                                   // under g_ring_mu
+const float kLimRelease = 1.0f - std::exp(-1.0f / (0.25f * 48000.0f));
 
 void game_feed_push(const int16_t* in, size_t frames, unsigned rate, float gain)
 {
@@ -409,14 +408,19 @@ void game_feed_push(const int16_t* in, size_t frames, unsigned rate, float gain)
         const size_t i = (size_t)g_in_pos;
         const float t = (float)(g_in_pos - (double)i);
         const size_t w = (size_t)(g_written % kRing) * 2;
+        float out[2];
         for (int c = 0; c < 2; ++c) {
             const float y0 = g_work[(i - 1) * 2 + c], y1 = g_work[i * 2 + c], y2 = g_work[(i + 1) * 2 + c],
                         y3 = g_work[(i + 2) * 2 + c];
             const float a = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3;
             const float b = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
             const float d = -0.5f * y0 + 0.5f * y2;
-            g_ring[w + c] = soft_limit((((a * t + b) * t + d) * t + y1) * boost);
+            out[c] = (((a * t + b) * t + d) * t + y1) * boost;
         }
+        const float peak = (std::max)(std::fabs(out[0]), std::fabs(out[1]));
+        const float want = peak > kCeiling ? kCeiling / peak : 1.0f;
+        g_lim_gain = want < g_lim_gain ? want : g_lim_gain + (want - g_lim_gain) * kLimRelease;
+        for (int c = 0; c < 2; ++c) g_ring[w + c] = std::clamp(out[c] * g_lim_gain, -1.0f, 1.0f);
         ++g_written;
         g_in_pos += step;
     }
