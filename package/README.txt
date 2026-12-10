@@ -144,9 +144,9 @@ before.
   the song, pause and scrub controls work there too. Use the configured source button (Square / X
   by default) while the menu shows Custom, or Page Down / Page Up. A speaker more than 40 m away
   doesn't keep your music running.
-- No DJ, ads or talk: Custom plays songs only, and the DJ's lines over song intros and endings are
-  silenced by matching the DJ's recordings (dj-index.lsix). The silencer doesn't target dialogue or
-  phone calls; see KNOWN LIMITATIONS for the shared Back Country recordings.
+- No DJ, ads or talk: Custom plays songs only, and the DJ's lines at the end of songs are silenced by
+  matching the DJ's recordings (dj-index.lsix). Nothing else is: horns, alarms, sirens, dialogue and
+  phone calls play as usual. See KNOWN LIMITATIONS for the shared Back Country recordings.
 
 Your music
 ~~~~~~~~~~

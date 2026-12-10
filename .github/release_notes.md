@@ -1,6 +1,27 @@
 GTA6 Custom Radio adds your own **Custom** station to GTA VI's radio wheel (PC, game version 1.0.2.1, VISE).
 Play your own music (MP3, FLAC, WAV, OGG), YouTube / YouTube Music playlists, or Spotify on it.
 
+### New in 1.4.0
+
+- **Other cars and places can play Custom** (thanks to Switchbladd, PR #11). Other drivers, shops, bars and
+  parked cars sometimes pick Custom and play your music. `world_share` sets how often (default `10`, in
+  percent), `world_genre` can give Custom a genre instead, and `world_genre=none` turns it off. Needs the
+  in-game sound (`game_sound=1`).
+- **Loud songs no longer distort** with `music_boost` at high volume (thanks to Switchbladd, PR #11). The
+  limiter now briefly turns loud peaks down instead of bending the sound.
+- **YouTube songs that weren't downloaded yet play again** (thanks to gcardoso93, PR #10). YouTube started
+  refusing the old way of fetching them (HTTP 403), so only cached songs played. Controls also keep working
+  while a song loads, YouTube sources start faster and scrubbing ahead no longer restarts the download.
+- **Custom plays your music on vodka** and other runners that decode the game's audio on their own threads
+  (thanks to JaredWogan, PR #12). Before, you heard the game's own song with your song's name on the wheel.
+  Fixes issue #15 (the game's radio music doesn't get replaced), reported by il0s-yes.
+- **Horns, car alarms and sirens are heard while Custom plays.** The DJ silencer was muting them: part of
+  its list was the game's horn and alarm sounds, not the DJ. Only the DJ's own end-of-song lines are
+  silenced now. Fixes issue #13 (car horn doesn't play sound on Custom), reported by xRunePT.
+
+**Updating from 1.3.4:** replace `gta6-custom-radio.asi`, and replace `dj-index.lsix` in
+`plugins\gta6-custom-radio\` with the new one. The new settings are added to your `radio.ini` automatically.
+
 ### 1.3.4 (hotfix)
 
 - **The volume on the radio wheel controls Spotify again.** Switching sources quickly could leave Spotify

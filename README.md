@@ -160,9 +160,9 @@ before.
 - **Cars and places in the world** can play Custom too: drivers and shops pick their station by genre,
   and with `world_genre=any` (the default) `world_share` percent of them (10) play Custom whatever their
   taste. Or give Custom one genre (`modern_hip_hop`, ...), or `none` for never.
-- **No DJ, ads or talk:** Custom plays songs only, and the DJ's lines over song intros and endings are
-  silenced by matching the DJ's recordings (`dj-index.lsix`). The silencer doesn't target dialogue or
-  phone calls; see [Known limitations](#known-limitations) for the shared Back Country recordings.
+- **No DJ, ads or talk:** Custom plays songs only, and the DJ's lines at the end of songs are silenced by
+  matching the DJ's recordings (`dj-index.lsix`). Nothing else is: horns, alarms, sirens, dialogue and
+  phone calls play as usual. See [Known limitations](#known-limitations) for the shared Back Country recordings.
 
 ### Your music
 

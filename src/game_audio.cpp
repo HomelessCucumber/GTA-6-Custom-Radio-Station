@@ -130,7 +130,7 @@ bool dj_can_talk(double into)
 // Test builds: every packet that matches the DJ list goes to dj-matches.txt, so recordings that aren't the
 // DJ (horn, siren, alarm) can be found and taken out of dj-index.lsix.
 #ifndef GTA6CR_DJ_MATCH_LOG
-#define GTA6CR_DJ_MATCH_LOG 1
+#define GTA6CR_DJ_MATCH_LOG 0
 #endif
 FILE* g_match_file = nullptr;
 long g_match_lines = 0;
