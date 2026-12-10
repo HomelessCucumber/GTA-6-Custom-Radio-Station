@@ -5,6 +5,7 @@
 #include "youtube.hpp"
 
 #include <windows.h>
+#include <objbase.h>
 
 #include <algorithm>
 #include <cmath>
@@ -131,6 +132,8 @@ void queue(const std::string& key, bool first)
 void worker(std::vector<std::wstring> files)
 {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);   // MP4 files are decoded by Media Foundation (COM)
+    struct ComDone { ~ComDone() { CoUninitialize(); } } com_done;
     // Which songs need measuring: no ReplayGain tag, nothing measured (or the file changed since).
     {
         size_t tagged = 0, known = 0, todo = 0;

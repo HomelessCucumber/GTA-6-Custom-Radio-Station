@@ -11,6 +11,7 @@
 #include "game_audio.hpp"
 #include "spotify_capture.hpp"
 #include "level.hpp"
+#include "mf_audio.hpp"
 #include "loudness.hpp"
 
 #include <windows.h>
@@ -170,6 +171,20 @@ struct OggFile : Source {
     }
 };
 
+// MP4 / M4A / AAC: decoded by Windows (Media Foundation, mf_audio.cpp).
+struct Mp4File : Source {
+    MfAudioFile mf;
+    bool ok = false;
+    explicit Mp4File(const std::wstring& p)
+    {
+        ok = mf.open(p);
+        if (ok) { channels = mf.channels(); rate = mf.rate(); }
+    }
+    size_t read(int16_t* o, size_t f) override { return ok ? mf.read(o, f) : 0; }
+    bool seek(uint64_t f) override { return ok && mf.seek(f); }
+    uint64_t length() override { return ok ? mf.length() : 0; }
+};
+
 // A YouTube song: ffmpeg decodes the cached file, or what yt-dlp downloads, to 48 kHz stereo.
 struct YtSource : Source {
     PcmProcess proc;
@@ -250,6 +265,7 @@ std::unique_ptr<Source> open_file(const std::wstring& path)
     else if (ends(L".flac")) s = std::make_unique<FlacFile>(path);
     else if (ends(L".wav")) s = std::make_unique<WavFile>(path);
     else if (ends(L".ogg")) s = std::make_unique<OggFile>(path);
+    else if (ends(L".mp4") || ends(L".m4a") || ends(L".aac")) s = std::make_unique<Mp4File>(path);
     if (!s || s->channels == 0 || s->channels > 2 || s->rate == 0)
         return nullptr;
     const size_t slash = path.find_last_of(L"\\/");

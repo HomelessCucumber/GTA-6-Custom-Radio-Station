@@ -703,7 +703,7 @@ void scan_music(const std::wstring& dir, std::vector<std::wstring>& out, int dep
         }
         std::wstring l = name;
         for (auto& c : l) c = (wchar_t)towlower(c);
-        for (const wchar_t* ext : {L".mp3", L".flac", L".wav", L".ogg"}) {
+        for (const wchar_t* ext : {L".mp3", L".flac", L".wav", L".ogg", L".mp4", L".m4a", L".aac"}) {
             const size_t n = wcslen(ext);
             if (l.size() > n && l.compare(l.size() - n, n, ext) == 0) { out.push_back(full); break; }
         }

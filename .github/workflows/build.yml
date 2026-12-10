@@ -35,6 +35,12 @@ jobs:
       - name: Build
         run: cmake --build build/mod --config Release --parallel 4
 
+      - name: MP4 decoding tests (Media Foundation)
+        run: |
+          cmake -S tests -B build/tests -A x64
+          cmake --build build/tests --config Release
+          build/tests/Release/gta6cr_tests.exe tests/data
+
       - name: Package
         shell: pwsh
         run: |
