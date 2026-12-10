@@ -301,10 +301,10 @@ with `;` are comments.
 | Setting | Default | What it does |
 | :--- | :--- | :--- |
 | `song_bar` | `1` | `1` = show the progress bar under the song info while the wheel is open. |
-| `bar_x`, `bar_y` | `0.4490`, `0.2800` | Where the progress bar starts, as a fraction of the game window (`0.5` = middle). |
-| `speaker_bar_x`, `speaker_bar_y` | `0.4490`, `0.2800` | Optional position of the progress bar under a speaker menu, as fractions of the game window. |
-| `bar_width`, `bar_height` | `0.0940`, `0.0042` | Size of the progress bar, as a fraction of the game window. |
-| `bar_text` | `0.0190` | Height of the times next to the bar, as a fraction of the window height. |
+| `bar_x`, `bar_y` | `0.4350`, `0.2850` | Where the progress bar starts, as a fraction of the game window (`0.5` = middle). |
+| `speaker_bar_x`, `speaker_bar_y` | `0.4350`, `0.2800` | Optional position of the progress bar under a speaker menu, as fractions of the game window. |
+| `bar_width`, `bar_height` | `0.1220`, `0.0055` | Size of the progress bar, as a fraction of the game window. |
+| `bar_text` | `0.0250` | Height of the times next to the bar, as a fraction of the window height. |
 | `bar_color` | `FF8C00` | Colour of the bar, `RRGGBB` (or `RRGGBBAA`). |
 | `wheel_volume` | `1` | `1` = Y / B change the volume while the radio wheel is open. |
 | `pad_wheel_vol_up`, `pad_wheel_vol_down` | `Y`, `B` | The volume buttons on the wheel. Avoid `A` (the game's "Turn Off"). |
