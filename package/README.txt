@@ -30,6 +30,21 @@ REQUIREMENTS
 INSTALL
 -------
 
+With the installer (easiest):
+
+    1. Close the game and double-click Install-GTA6-Custom-Radio.cmd (in this zip, or from the
+       releases page). Choose [1] Install / Update.
+    2. Pick your runner folder from the list, paste or drag it in, or press B to browse. The root
+       folder is fine too (for example Larp\): the installer finds bin\ by itself.
+
+    It installs or updates VISE to its latest version (with VISE's own installer), turns on VISE's
+    overlay, and installs or updates this mod. Your radio.ini, YouTube links, music, logo and
+    YouTube cache are kept. On Larp it offers to turn off vise-mnk.asi (see TROUBLESHOOTING).
+    Run it again any time to update both. [2] Uninstall removes the mod and asks before deleting
+    your music and settings; VISE stays.
+
+By hand (VISE must already be in your runner folder):
+
 1. Copy the plugins folder from this zip into the folder that holds your runner .exe
    (for Larp that's Larp\bin\). It merges with the plugins folder that's already there.
    You should end up with:

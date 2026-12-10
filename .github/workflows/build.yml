@@ -41,6 +41,8 @@ jobs:
           New-Item -ItemType Directory -Force dist/GTA6-Custom-Radio | Out-Null
           Copy-Item -Recurse package/* dist/GTA6-Custom-Radio/
           Copy-Item (Get-ChildItem -Recurse build/mod -Filter gta6-custom-radio.asi | Select-Object -First 1).FullName dist/GTA6-Custom-Radio/plugins/
+          Copy-Item installer/Install-GTA6-Custom-Radio.cmd dist/GTA6-Custom-Radio/
+          Copy-Item installer/Install-GTA6-Custom-Radio.cmd dist/
           Compress-Archive -Path dist/GTA6-Custom-Radio -DestinationPath dist/GTA6-Custom-Radio.zip
           Get-ChildItem -Recurse dist | ForEach-Object FullName
 
@@ -67,7 +69,7 @@ jobs:
               exit 0
             fi
           fi
-          gh release create "$VER" dist/GTA6-Custom-Radio.zip --target "$GITHUB_SHA" \
+          gh release create "$VER" dist/GTA6-Custom-Radio.zip dist/Install-GTA6-Custom-Radio.cmd --target "$GITHUB_SHA" \
             --title "GTA6 Custom Radio $VER" --notes-file .github/release_notes.md
 
       # Test builds from dev: plugin saved to the test-build branch (fetchable with git).

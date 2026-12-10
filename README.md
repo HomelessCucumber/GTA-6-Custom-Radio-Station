@@ -41,7 +41,30 @@ It runs on **VISE** by letilav0: https://github.com/letilav0/VISE
 
 ## Install
 
+### With the installer (easiest)
+
+1. Download **`Install-GTA6-Custom-Radio.cmd`** from the [releases](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/releases/latest)
+   (it's also in the zip).
+2. Close the game and double-click the installer, then choose **[1] Install / Update**.
+3. Pick your runner folder from the list it finds, paste or drag it in, or press **B** to browse. The root
+   folder is fine too (for example `Larp\`): the installer finds `bin\` by itself.
+
+The installer then:
+
+- installs or updates **VISE** to its latest version, by running VISE's own installer;
+- turns on VISE's overlay (`enable_overlay = true` in `vise.ini`), so the song bar shows in the game and in clips;
+- installs or updates **GTA6 Custom Radio** from its latest release. Your `radio.ini`, YouTube links, music,
+  logo and YouTube cache are kept;
+- on Larp, offers to turn off `vise-mnk.asi` (see [Troubleshooting](#troubleshooting)).
+
+Run it again any time to update both. **[2] Uninstall** removes the mod and asks before deleting your music
+and settings; VISE stays. You can also drag your runner folder onto the installer, or run
+`Install-GTA6-Custom-Radio.cmd /install "<runner folder>"` without any questions.
+
+### By hand
+
 1. Download `GTA6-Custom-Radio.zip` from the [releases](https://github.com/kunaiss/GTA-6-Custom-Radio-Station/releases/latest) and unzip it.
+   You also need [VISE](https://github.com/letilav0/VISE/releases/latest) in your runner folder.
 2. Copy the `plugins` folder from the zip into the folder that holds your runner `.exe`
    (for Larp that's `Larp\bin\`). It merges with the `plugins` folder that's already there.
    You should end up with:
