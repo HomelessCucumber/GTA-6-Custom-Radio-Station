@@ -59,6 +59,7 @@ using DispatchFn = int(__cdecl*)(int);
 
 std::atomic<const UiBridge*> g_bridge{nullptr};
 std::atomic<unsigned long long> g_bridge_frame_ms{0};   // last frame drawn through the bridge
+std::atomic<bool> g_allow_windows{true};                 // may the fallback windows be shown at all
 thread_local int g_depth = 0;                           // re-entry through another forwarding plugin
 
 // Other loaded plugins exporting both bridge functions, in load order (never this one).
@@ -318,7 +319,7 @@ void run()
         // a pause in its frames means the game itself stopped drawing (a hitch, a freeze), and drawing
         // here then put a second copy over the frozen picture.
         const bool bridged = g_bridge_frame_ms.load() != 0;
-        const bool ingame = !bridged && have && !IsIconic(game) && fg_pid == GetCurrentProcessId();
+        const bool ingame = g_allow_windows.load() && !bridged && have && !IsIconic(game) && fg_pid == GetCurrentProcessId();
         const bool show = ingame && (song || vol_k > 0);
 
         // Font for the controls box and the source note, sized to the window.
@@ -506,6 +507,8 @@ void overlay_start(LogFn log)
     g_quit = false;
     g_thread = std::thread(run);
 }
+
+void overlay_allow_windows(bool allow) { g_allow_windows = allow; }
 
 void overlay_stop()
 {

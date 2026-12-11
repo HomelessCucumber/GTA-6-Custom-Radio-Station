@@ -132,6 +132,7 @@ struct Config {
     uint32_t bar_color = 0xFF8C00FF;                  // RRGGBBAA
     bool wheel_volume = true;                         // Y/B on the open radio wheel = volume
     bool show_controls = true;                        // controls box in the bottom-left while the wheel is open
+    int  overlay_window = -1;                         // fallback overlay windows: -1 auto (off under Wine), 0 off, 1 on
     int button_names = 0;                             // 0 = from the controller in use, 1 = PlayStation, 2 = Xbox
     WORD pad_wheel_vol_up = XINPUT_GAMEPAD_Y, pad_wheel_vol_down = XINPUT_GAMEPAD_B;
     WORD pad_wheel_source = XINPUT_GAMEPAD_X;          // next music source while the wheel is open
@@ -294,6 +295,9 @@ const char kDefaultIni[] =
     "wheel_volume=1\n"
     "; 1 = show the controller controls in the bottom-left corner while the radio wheel is open\n"
     "show_controls=1\n"
+    "; overlay_window: the see-through windows used when VISE's in-game overlay is not drawing.\n"
+    "; auto = on in Windows, off under Wine/Proton (an extra window there takes the game out of fullscreen)\n"
+    "overlay_window=auto\n"
     "; button names on screen: auto (from the controller in use), playstation or xbox\n"
     "button_names=auto\n"
     "pad_wheel_vol_up=Y\n"
@@ -576,6 +580,7 @@ Config load_config(const std::wstring& path)
         else if (k == "BAR_TEXT") c.bar_text = (float)atof(v.c_str());
         else if (k == "WHEEL_VOLUME") c.wheel_volume = atoi(v.c_str()) != 0;
         else if (k == "SHOW_CONTROLS") c.show_controls = atoi(v.c_str()) != 0;
+        else if (k == "OVERLAY_WINDOW") c.overlay_window = upper(trim(v)) == "AUTO" ? -1 : (atoi(v.c_str()) != 0 ? 1 : 0);
         else if (k == "BUTTON_NAMES") {
             const std::string u = upper(trim(v));
             c.button_names = u == "PLAYSTATION" || u == "PS" ? 1 : u == "XBOX" ? 2 : 0;
@@ -1444,6 +1449,13 @@ void VISE_CALL on_tick(void*, double dt)
     // Progress bar under the wheel's song lines (overlay window, see overlay.cpp).
     if (g_cfg.wheel_mode && (g_cfg.song_bar || g_cfg.wheel_volume) && g_song_state == 0 && g_text_state == 2 &&
         fm::text_hook_ready()) {
+        {
+            const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+            const bool allow = g_cfg.overlay_window == 1 || (g_cfg.overlay_window < 0 && !wine);
+            fm::overlay_allow_windows(allow);
+            logf("bar: fallback overlay windows %s (%s)", allow ? "on" : "off",
+                 wine ? "running under Wine/Proton" : "running on Windows");
+        }
         fm::overlay_start(&logf);
         g_song_state = 1;
     }

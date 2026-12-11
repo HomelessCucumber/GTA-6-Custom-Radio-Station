@@ -1020,13 +1020,16 @@ void RadioEngine::worker()
             }
             log_("custom-radio: [%s] %s", narrow(s.name).c_str(), src->title.c_str());
             src->title_changed = false;
+            log_("engine: step 1/3 publishing the title");
             publish_title(src->title, src->song, src->artist);
+            log_("engine: step 2/3 audio output (%u Hz): %s", src->rate, out.matches(2, src->rate) ? "already open" : "opening");
             if (!out.matches(2, src->rate) && !out.open(2, src->rate)) {
                 log_("custom-radio: could not open audio output (%u Hz, %u ch)", src->rate, src->channels);
                 src.reset();
                 Sleep(1000);
                 continue;
             }
+            log_("engine: step 3/3 audio output ready");
         }
 
         // A YouTube song still starting: check again shortly, so switching station still works at once.
@@ -1081,6 +1084,8 @@ void RadioEngine::worker()
             }
         }
         lev.process(buf, got);
+        const bool first_buf = played == 0 && got > 0;   // log the first buffer of each song, to find where a crash happens
+        if (first_buf) log_("engine: first buffer: %zu frames, game_sound feed %s", got, game_feed_.load() ? "on" : "off");
         if (src->title_changed) {
             src->title_changed = false;
             log_("custom-radio: [%s] %s", narrow(stations_[src_station].name).c_str(), src->title.c_str());
@@ -1094,6 +1099,7 @@ void RadioEngine::worker()
             } else {
                 out.submit(got, volume_.load(), gain_.load(), spatial());
             }
+            if (first_buf) log_("engine: first buffer submitted");
             played += got;
             np_pos_ = played;
         }

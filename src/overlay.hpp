@@ -35,6 +35,10 @@ struct OverlayState {
 // The game's main window (null if not found).
 void* overlay_game_window();
 void overlay_start(LogFn log);
+// Whether the fallback click-through windows may be shown (the in-game VISE overlay is unaffected).
+// Off under Wine/Proton: every extra top-level window is a new window for the host compositor,
+// which takes the game out of fullscreen.
+void overlay_allow_windows(bool allow);
 void overlay_stop();
 void overlay_update(const OverlayState& s);
 
